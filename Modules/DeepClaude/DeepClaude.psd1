@@ -1,6 +1,6 @@
 @{
     RootModule = 'DeepClaude.psm1'
-    ModuleVersion = '1.1.0'
+    ModuleVersion = '1.1.1'
     GUID = '3b8e5f1a-7c24-4d90-a6e3-91d5c2f08b47'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -15,6 +15,9 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'DeepSeek')
             ReleaseNotes = @'
+Version 1.1.1
+- Key file may be an Export-Clixml SecureString (DPAPI-encrypted) as well as a plaintext key or NAME=key line. Fixes the multi-line header error when a Clixml file was read as plaintext.
+
 Version 1.1.0
 - Isolated by default: CLAUDE_CONFIG_DIR=~/.claude-deepseek so a DeepSeek session shares no settings, memory, rules or history with normal claude, and /model set-as-default cannot write to the shared settings.json. -ConfigDir overrides the path, -NoIsolation opts out.
 

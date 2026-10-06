@@ -24,6 +24,21 @@ Describe 'Start-DeepClaude' {
         $out | Should -Match 'ANTHROPIC_AUTH_TOKEN=\*\*\*'
     }
 
+    It 'accepts an Export-Clixml SecureString file' {
+        ConvertTo-SecureString 'sk-clixml-secret' -AsPlainText -Force | Export-Clixml -LiteralPath $script:kf
+        $out = Start-DeepClaude -KeyFile $script:kf -DryRun
+        $out | Should -Match 'ANTHROPIC_AUTH_TOKEN=\*\*\*'
+        $out | Should -Not -Match 'sk-clixml-secret'
+    }
+
+    It 'returns the decoded key as a single line from a Clixml file' {
+        ConvertTo-SecureString 'sk-clixml-secret' -AsPlainText -Force | Export-Clixml -LiteralPath $script:kf
+        $key = & (Get-Module DeepClaude) { param($p) Read-DeepSeekKey -Path $p } $script:kf
+        $key | Should -Be 'sk-clixml-secret'
+        $key | Should -Not -Match '[
+]'
+    }
+
     It 'throws when the key file is missing' {
         { Start-DeepClaude -KeyFile (Join-Path $TestDrive 'nope.env') -DryRun } | Should -Throw
     }

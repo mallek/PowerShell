@@ -7,7 +7,8 @@
 function Read-DeepSeekKey {
     <#
     .SYNOPSIS
-        Read a DeepSeek API key from a bare-key or NAME=key file.
+        Read a DeepSeek API key from a bare-key file, a NAME=key file, or an
+        Export-Clixml (DPAPI-encrypted SecureString) file.
     #>
     [CmdletBinding()]
     param(
@@ -20,6 +21,23 @@ function Read-DeepSeekKey {
     }
 
     $raw = (Get-Content -LiteralPath $Path -Raw).Trim()
+
+    # Export-Clixml output (DPAPI-encrypted SecureString or PSCredential).
+    if ($raw.StartsWith('<Objs')) {
+        $stored = Import-Clixml -LiteralPath $Path
+        if ($stored -is [System.Management.Automation.PSCredential]) {
+            $stored = $stored.Password
+        }
+        if ($stored -is [securestring]) {
+            $stored = [System.Net.NetworkCredential]::new('', $stored).Password
+        }
+        $decoded = "$stored".Trim()
+        if ([string]::IsNullOrWhiteSpace($decoded)) {
+            throw "DeepSeek key file at $Path decoded to an empty value."
+        }
+        return $decoded
+    }
+
     if ($raw -match '^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.+)$') {
         $raw = $Matches[1].Trim()
     }
