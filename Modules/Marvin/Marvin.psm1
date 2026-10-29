@@ -80,7 +80,11 @@ function Start-MarvinSession {
     .PARAMETER NoDispatch
         With -Psmux, skip starting the dispatch window (Start-Dispatcher). The
         dispatcher starts only when the psmux session is created; re-attaching to an
-        existing session never starts another.
+        existing session never starts another. -NoDispatch also writes the marker file
+        state\dispatcher\NODISPATCH under the MARVIN home so `/dispatch list` does not
+        warn that the dispatcher is not running; a plain -Psmux launch removes it. If
+        Start-Dispatcher throws, window 0 warns and appends a "dispatcher launch failed"
+        line to state\dispatcher\log.md for `/dispatch list` to surface.
     .PARAMETER DryRun
         Return the command string without launching anything.
     #>
@@ -121,9 +125,21 @@ function Start-MarvinSession {
     if ($Psmux) {
         # MARVIN's pane: quick profile (the banner is never seen behind claude), then
         # the same prep and launch as the plain path.
+        $dispatcherDir = Join-Path $script:MarvinHome 'state\dispatcher'
+        $noDispatchMarker = Join-Path $dispatcherDir 'NODISPATCH'
+        $dispatchLog = Join-Path $dispatcherDir 'log.md'
         $dispatchCall = ''
         if (-not $NoDispatch) {
-            $dispatchCall = 'try { Start-Dispatcher | Out-Null } catch { Write-Warning $_ }; '
+            $dispatchCall = 'try { Start-Dispatcher | Out-Null; Write-Host ''dispatch window started'' } catch { Write-Warning $_; ' +
+                'Add-Content -LiteralPath ''' + $dispatchLog + ''' -Value (''- {0} dispatcher launch failed: {1}'' -f (Get-Date -Format ''yyyy-MM-dd HH:mm zzz''), ($_.ToString() -replace ''\s+'', '' '')) }; '
+        }
+        if (-not $DryRun) {
+            if ($NoDispatch) {
+                New-Item -ItemType Directory -Path $dispatcherDir -Force | Out-Null
+                New-Item -ItemType File -Path $noDispatchMarker -Force | Out-Null
+            } elseif (Test-Path -LiteralPath $noDispatchMarker) {
+                Remove-Item -LiteralPath $noDispatchMarker -Force
+            }
         }
         $inner = "$prep; `$env:PWSH_PROFILE_QUICK='1'; if (Test-Path -LiteralPath `$PROFILE) { . `$PROFILE }; $dispatchCall$marvin"
         $innerEncoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($inner))
@@ -188,8 +204,10 @@ function Start-Dispatcher {
     .DESCRIPTION
         Thin wrapper over Spawn's Start-AgentSession: launches a Claude session in a
         psmux window named 'dispatch', seeded from dispatch\kickoff.md in the MARVIN
-        home, with permissions skipped and dispatch\settings.json applied through
-        --settings. Start-MarvinSession -Psmux calls this before launching MARVIN.
+        home, with permissions skipped and the draft-only profile
+        dispatch\settings-draft.json applied through --settings (the dispatcher reads
+        untrusted Slack text and never writes to Jira). Start-MarvinSession -Psmux calls
+        this before launching MARVIN.
     .PARAMETER Model
         Model for the watcher session. Defaults to sonnet.
     .PARAMETER Effort
@@ -208,7 +226,7 @@ function Start-Dispatcher {
 
     Start-AgentSession -HandoffFile "$script:MarvinHome\dispatch\kickoff.md" -Model $Model -Effort $Effort `
         -WorkDir $script:MarvinHome -Title dispatch -Backend psmux -SkipPermissions `
-        -Settings "$script:MarvinHome\dispatch\settings.json" -DryRun:$DryRun
+        -Settings "$script:MarvinHome\dispatch\settings-draft.json" -DryRun:$DryRun
 }
 
 function mcode {

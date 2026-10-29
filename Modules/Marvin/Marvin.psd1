@@ -1,6 +1,6 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.4.0'
+    ModuleVersion = '1.4.1'
     RequiredModules = @('Spawn')
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
@@ -16,6 +16,9 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.4.1
+- Start-Dispatcher launches with the draft-only profile dispatch\settings-draft.json (no Jira comment or edit) instead of settings.json; the dispatcher reads untrusted Slack text and never writes to Jira. Spawns keep their per-kind profiles. Window 0 prints 'dispatch window started' on success and, on failure, appends a "dispatcher launch failed" line to state\dispatcher\log.md. Start-MarvinSession -Psmux -NoDispatch writes state\dispatcher\NODISPATCH (a default -Psmux launch removes it) so /dispatch list does not nag about a deliberate opt-out.
+
 Version 1.4.0
 - Start-Dispatcher (alias mdispatch): opens the dispatch watcher as a window named 'dispatch' in the marvin psmux session, via Spawn's Start-AgentSession with -Backend psmux, -SkipPermissions and -Settings dispatch\settings.json, seeded from dispatch\kickoff.md. Defaults to sonnet at medium effort.
 - Start-MarvinSession -Psmux now starts the dispatcher before launching MARVIN in window 0 (a failure only warns). Because new-session -A ignores the command on re-attach, it starts only when the session is created. Skip it with the new -NoDispatch switch. The plain (non-psmux) path is unchanged.

@@ -12,7 +12,7 @@ Describe 'Dispatch ledger' {
     It 'skips a malformed trailing line with a warning' {
         Add-DispatchLedgerEntry -Key 'a' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
         Add-Content -LiteralPath (Get-DispatchPaths -Root $script:root).Ledger -Value '{"ts":"2026-10-29T0'
-        Test-DispatchSeen -Key 'a' -Root $script:root -WarningVariable w | Should -BeTrue
+        Test-DispatchSeen -Key 'a' -Root $script:root -WarningVariable w -WarningAction SilentlyContinue | Should -BeTrue
         $w | Should -Not -BeNullOrEmpty
     }
     It 'Initialize throws on a populated ledger without -Force and seeds with it' {
@@ -68,11 +68,41 @@ Describe 'Dispatch slugs, pause, inbox, status' {
         (Get-DispatchInbox -Root $script:root).Count | Should -Be 0
         Test-Path (Join-Path (Get-DispatchPaths -Root $script:root).InboxDone 'x.md') | Should -BeTrue
     }
-    It 'reports minutes since the last cycle' {
-        Add-DispatchLedgerEntry -Key 'a' -Kind jira-triage -Action dry-run -Root $script:root | Out-Null
-        $s = Get-DispatchStatus -Now ([datetime]::UtcNow.AddMinutes(45)) -Root $script:root
+    It 'reports minutes since the last cycle ok heartbeat' {
+        $stamp = [DateTimeOffset]::Now.AddMinutes(-45).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        Add-Content -LiteralPath (Get-DispatchPaths -Root $script:root).Log -Value "- $stamp cycle ok: 3 candidates, 0 spawned, 0 deferred"
+        $s = Get-DispatchStatus -Root $script:root
         $s.MinutesSinceCycle | Should -BeGreaterOrEqual 44
+        $s.LastCycleUtc | Should -Not -BeNullOrEmpty
         $s.Paused | Should -BeFalse
+    }
+    It 'ignores a newer dry-run line and the ledger when measuring the last cycle' {
+        $log = (Get-DispatchPaths -Root $script:root).Log
+        $old = [DateTimeOffset]::Now.AddMinutes(-90).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        $new = [DateTimeOffset]::Now.AddMinutes(-5).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        Add-Content -LiteralPath $log -Value "- $old cycle ok: 1 candidates, 0 spawned, 0 deferred"
+        Add-Content -LiteralPath $log -Value "- $new dry-run ok: 1 candidates, 0 would-spawn, 0 deferred"
+        Add-DispatchLedgerEntry -Key 'a' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
+        $s = Get-DispatchStatus -Root $script:root
+        $s.MinutesSinceCycle | Should -BeGreaterOrEqual 89
+    }
+    It 'counts cycle degraded and cycle paused lines as heartbeats' {
+        $log = (Get-DispatchPaths -Root $script:root).Log
+        $a = [DateTimeOffset]::Now.AddMinutes(-60).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        $b = [DateTimeOffset]::Now.AddMinutes(-20).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        Add-Content -LiteralPath $log -Value "- $a cycle paused"
+        Add-Content -LiteralPath $log -Value "- $b cycle degraded: review; 2 candidates, 0 spawned, 0 deferred"
+        $s = Get-DispatchStatus -Root $script:root
+        $s.MinutesSinceCycle | Should -BeGreaterOrEqual 19
+        $s.MinutesSinceCycle | Should -BeLessThan 30
+    }
+    It 'returns null minutes when no heartbeat exists' {
+        $stamp = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        Add-Content -LiteralPath (Get-DispatchPaths -Root $script:root).Log -Value "- $stamp dry-run ok: 0 candidates, 0 would-spawn, 0 deferred"
+        Add-DispatchLedgerEntry -Key 'a' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
+        $s = Get-DispatchStatus -Root $script:root
+        $s.MinutesSinceCycle | Should -BeNullOrEmpty
+        $s.LastCycleUtc | Should -BeNullOrEmpty
     }
 }
 
@@ -95,7 +125,7 @@ Describe 'Dispatch fix round 1' {
         $p = (Get-DispatchPaths -Root $script:root).Ledger
         [IO.File]::WriteAllText($p, '{"ts":"2026-10-29T0')
         Add-DispatchLedgerEntry -Key 'fresh' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
-        Test-DispatchSeen -Key 'fresh' -Root $script:root -WarningVariable w | Should -BeTrue
+        Test-DispatchSeen -Key 'fresh' -Root $script:root -WarningVariable w -WarningAction SilentlyContinue | Should -BeTrue
         @($w).Count | Should -Be 1
     }
 }

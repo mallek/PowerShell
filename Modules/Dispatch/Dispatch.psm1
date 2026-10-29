@@ -326,7 +326,9 @@ function Complete-DispatchInbox {
 function Get-DispatchStatus {
     <#
     .SYNOPSIS
-    Summarizes pause state, pending inbox, spawns today, and time since the last cycle.
+    Summarizes pause state, pending inbox, spawns today, and time since the last cycle heartbeat
+    (the newest cycle ok, cycle degraded, or cycle paused line in log.md; dry-run lines and the
+    ledger are ignored).
     #>
     [CmdletBinding()]
     param(
@@ -337,20 +339,11 @@ function Get-DispatchStatus {
     $paths = Get-DispatchPaths -Root $Root
     $spawnedToday = Get-DispatchSpawnedToday -Now $Now -Root $Root
     $last = $null
-    foreach ($entry in Read-DispatchLedger -Root $Root) {
-        $ts = ConvertTo-DispatchUtc $entry.ts
-        if ($null -eq $last -or $ts -gt $last) {
-            $last = $ts
-        }
-    }
-
-    if ($null -eq $last -and (Test-Path -LiteralPath $paths.Log)) {
-        $lastLine = Get-Content -LiteralPath $paths.Log | Where-Object { $_ -match '^- \d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d' } | Select-Object -Last 1
-        if ($lastLine -match '^- (\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d)') {
-            $parsed = [DateTimeOffset]::MinValue
-            if ([DateTimeOffset]::TryParseExact($Matches[1], 'yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
-                $last = $parsed.UtcDateTime
-            }
+    if (Test-Path -LiteralPath $paths.Log) {
+        $pattern = '^- (\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d) (cycle ok|cycle degraded|cycle paused)'
+        $lastLine = Get-Content -LiteralPath $paths.Log | Where-Object { $_ -match $pattern } | Select-Object -Last 1
+        if ($lastLine -match $pattern) {
+            $last = [DateTimeOffset]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture).UtcDateTime
         }
     }
 
