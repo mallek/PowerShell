@@ -1,13 +1,13 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.5.0'
+    ModuleVersion = '1.6.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
     Description = 'Spawn - launches a fresh agent CLI session in a new psmux window or Windows Terminal tab, pointed at a self-contained handoff/kickoff file.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('Start-AgentSession', 'Get-AgentWindow', 'Close-AgentWindow')
+    FunctionsToExport = @('Start-AgentSession', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow')
     CmdletsToExport = @()
     VariablesToExport = @()
     AliasesToExport = @('spawn')
@@ -15,6 +15,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff', 'psmux')
             ReleaseNotes = @'
+Version 1.6.0
+- Pane mode: -Pane [-PaneTarget marvin] (psmux backend only; throws '-Pane requires -Backend psmux' otherwise, including when auto resolves to wt). Runs split-window -h -d -l 40% -P -F '#{pane_id}' -t <session>:<PaneTarget> instead of new-window, titles the new pane with select-pane -t <id> -T <name>, then re-selects the previously active pane because select-pane -T moves focus. Refuses when the target window already has a pane with that title. -DryRun shows the split-window command followed by '; psmux ... select-pane -t <new-pane-id> -T <name>'. '.{last}' is not used: in psmux 3.3.8 it resolves to the original pane, not the new one.
+- Get-AgentPane [-Window marvin]: lists a window's panes as Id, Title, Command, Active.
+
 Version 1.5.0
 - Settings parameter: -Settings <path> validates the file exists and passes it through as --settings '<resolved path>', so unattended pipeline sessions can carry a deny-listed settings file.
 

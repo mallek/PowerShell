@@ -1,21 +1,27 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.4.1'
-    RequiredModules = @('Spawn')
+    ModuleVersion = '1.5.0'
+    RequiredModules = @(@{ModuleName='Spawn'; ModuleVersion='1.6.0'})
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
     Description = 'MARVIN - Manages Appointments, Reads Various Important Notifications. AI Chief of Staff powered by Claude Code.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession')
+    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession', 'Stop-MarvinSession')
     CmdletsToExport = @()
     VariablesToExport = @()
-    AliasesToExport = @('mstart', 'mdispatch')
+    AliasesToExport = @('mstart', 'mdispatch', 'mstop')
     PrivateData = @{
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.5.0
+- Start-Dispatcher opens the dispatcher as the right-hand 40% pane of window 0 (Spawn's -Pane -PaneTarget marvin), titled 'dispatch'; split-window -d keeps focus on MARVIN's pane. -Window opts back into the separate 'dispatch' window.
+- Start-MarvinSession -Psmux titles window 0's own pane 'marvin' and, after Start-Dispatcher, sets pane-border-status top and pane-border-format ' #{pane_title} ' on window 0 so the borders label both panes. Window 0 prints 'dispatch pane started'.
+- Stop-MarvinSession (alias mstop): psmux -L marvin kill-session -t marvin, never kill-server. Without -Force it refuses while any pane runs node/claude outside the panes titled 'marvin'/'dispatch' and the window named 'dispatch', listing the offending panes. -DryRun returns the command.
+- Requires Spawn 1.6.0 (pane mode, Get-AgentPane).
+
 Version 1.4.1
 - Start-Dispatcher launches with the draft-only profile dispatch\settings-draft.json (no Jira comment or edit) instead of settings.json; the dispatcher reads untrusted Slack text and never writes to Jira. Spawns keep their per-kind profiles. Window 0 prints 'dispatch window started' on success and, on failure, appends a "dispatcher launch failed" line to state\dispatcher\log.md. Start-MarvinSession -Psmux -NoDispatch writes state\dispatcher\NODISPATCH (a default -Psmux launch removes it) so /dispatch list does not nag about a deliberate opt-out.
 

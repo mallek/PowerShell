@@ -48,6 +48,29 @@ function Get-PsmuxWindowList {
     })
 }
 
+function Get-PsmuxPaneList {
+    param(
+        [Parameter(Mandatory)][string]$Namespace,
+        [Parameter(Mandatory)][string]$Session,
+        [Parameter(Mandatory)][string]$Window
+    )
+
+    $format = '#{pane_id}|#{pane_title}|#{pane_current_command}|#{pane_active}'
+    $lines = & psmux -L $Namespace list-panes -t "${Session}:$Window" -F $format 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        return @()
+    }
+    return @($lines | Where-Object { $_ } | ForEach-Object {
+        $f = $_ -split '\|'
+        [pscustomobject]@{
+            Id      = $f[0]
+            Title   = $f[1]
+            Command = $f[2]
+            Active  = ($f[3] -eq '1')
+        }
+    })
+}
+
 function ConvertTo-DisplayCommand {
     param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string[]]$Arguments)
 
@@ -99,6 +122,14 @@ function Start-AgentSession {
         psmux server namespace (psmux backend). Defaults to marvin.
     .PARAMETER Session
         psmux session name (psmux backend). Defaults to marvin.
+    .PARAMETER Pane
+        psmux backend only: open the session as a right-hand pane (40% wide) split
+        from window -PaneTarget instead of as a new window. The split does not take
+        focus, and the new pane is titled with the sanitized -Title so pane borders
+        and Get-AgentPane can identify it. Refuses when a pane with that title
+        already exists in the target window.
+    .PARAMETER PaneTarget
+        Name of the psmux window to split with -Pane. Defaults to marvin (window 0).
     .PARAMETER Team
         Run the session as an agent-team lead. Turns agent teams on and sets the
         teammate display: tmux split panes on the psmux backend, in-process on wt.
@@ -127,6 +158,8 @@ function Start-AgentSession {
         [ValidateSet('auto', 'psmux', 'wt')][string]$Backend = 'auto',
         [string]$Namespace = $script:PsmuxNamespace,
         [string]$Session = $script:PsmuxSession,
+        [switch]$Pane,
+        [string]$PaneTarget = 'marvin',
         [ValidateSet('low', 'medium', 'high', 'xhigh')][string]$Effort,
         [switch]$Team,
         [string]$Settings,
@@ -162,6 +195,9 @@ function Start-AgentSession {
         } else {
             $Backend = 'wt'
         }
+    }
+    if ($Pane -and $Backend -ne 'psmux') {
+        throw '-Pane requires -Backend psmux'
     }
 
     $prompt = "Read $resolvedFile and do what it says."
@@ -224,6 +260,52 @@ function Start-AgentSession {
     # Base64/UTF-16LE so no separator, quote, or space in the command can be
     # reinterpreted by wt.exe's parser or by psmux's argv handling.
     $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($claude))
+
+    if ($Backend -eq 'psmux' -and $Pane) {
+        $target = "${Session}:$PaneTarget"
+        if (-not $DryRun) {
+            if (-not (Test-PsmuxSession -Namespace $Namespace -Session $Session)) {
+                throw "psmux session '$Session' not found in namespace '$Namespace'. Start it with: mstart -Psmux"
+            }
+            $panes = Get-PsmuxPaneList -Namespace $Namespace -Session $Session -Window $PaneTarget
+            if ($panes | Where-Object { $_.Title -eq $safeName }) {
+                throw "A pane titled '$safeName' already exists in psmux window '$target'. Close it or pass a different -Title."
+            }
+        }
+
+        $splitHead = @(
+            '-L', $Namespace,
+            'split-window', '-h', '-d', '-l', '40%',
+            '-P', '-F', '#{pane_id}',
+            '-t', $target,
+            '-c', $resolvedDir,
+            '--', 'pwsh.exe', '-NoExit', '-NoProfile'
+        )
+
+        if ($DryRun) {
+            $split = ConvertTo-DisplayCommand -Exe 'psmux' -Arguments ($splitHead + @('-Command', $claude))
+            $title = ConvertTo-DisplayCommand -Exe 'psmux' -Arguments @('-L', $Namespace, 'select-pane', '-t', '<new-pane-id>', '-T', $safeName)
+            return "$split; $title"
+        }
+
+        $activeBefore = $panes | Where-Object { $_.Active } | Select-Object -First 1
+        $newPane = & psmux @($splitHead + @('-EncodedCommand', $encoded))
+        if ($LASTEXITCODE -ne 0) {
+            throw "psmux split-window failed with exit code $LASTEXITCODE"
+        }
+        $newPaneId = "$newPane".Trim()
+        if (-not $newPaneId) {
+            throw "psmux split-window did not report the new pane id; pane in '$target' is untitled."
+        }
+        & psmux -L $Namespace select-pane -t $newPaneId -T $safeName
+        if ($LASTEXITCODE -ne 0) {
+            throw "psmux select-pane -T failed with exit code $LASTEXITCODE"
+        }
+        if ($activeBefore) {
+            & psmux -L $Namespace select-pane -t $activeBefore.Id
+        }
+        return
+    }
 
     if ($Backend -eq 'psmux') {
         if (-not $DryRun) {
@@ -322,6 +404,31 @@ function Get-AgentWindow {
     return $windows
 }
 
+function Get-AgentPane {
+    <#
+    .SYNOPSIS
+        List the panes of one window in MARVIN's psmux session.
+    .DESCRIPTION
+        Returns one object per pane: Id, Title, Command, Active. Title is the pane
+        title set by Start-AgentSession -Pane (for example 'dispatch'). Command is
+        the pane's foreground process. Returns nothing when the session does not
+        exist.
+    .PARAMETER Window
+        Window name. Defaults to marvin (window 0).
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$Window = 'marvin',
+        [string]$Namespace = $script:PsmuxNamespace,
+        [string]$Session = $script:PsmuxSession
+    )
+
+    if (-not (Test-PsmuxSession -Namespace $Namespace -Session $Session)) {
+        return
+    }
+    return Get-PsmuxPaneList -Namespace $Namespace -Session $Session -Window $Window
+}
+
 function Close-AgentWindow {
     <#
     .SYNOPSIS
@@ -362,4 +469,4 @@ function Close-AgentWindow {
 }
 
 Set-Alias -Name spawn -Value Start-AgentSession
-Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentWindow', 'Close-AgentWindow') -Alias 'spawn'
+Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow') -Alias 'spawn'

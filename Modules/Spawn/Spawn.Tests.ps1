@@ -232,6 +232,61 @@ Describe 'Start-AgentSession psmux backend' {
         Mock -ModuleName Spawn Get-PsmuxWindowList { @([pscustomobject]@{ Name = 'topic--plan' }) }
         { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux } | Should -Throw '*already exists*'
     }
+
+    It 'leaves the default new-window output unchanged without -Pane' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -DryRun
+        $out | Should -Match '^psmux -L marvin new-window -d -t marvin: -n topic--plan -c '
+        $out | Should -Not -Match 'split-window'
+        $out | Should -Not -Match 'select-pane'
+    }
+}
+
+Describe 'Start-AgentSession pane mode' {
+    BeforeAll {
+        $script:savedTmux = $env:TMUX
+    }
+    AfterAll {
+        $env:TMUX = $script:savedTmux
+    }
+    BeforeEach {
+        $script:hf = Join-Path $TestDrive 'topic--plan.md'
+        Set-Content -LiteralPath $script:hf -Value '# handoff'
+        $script:wd = $TestDrive
+        $env:TMUX = $null
+    }
+
+    It 'splits window marvin horizontally at 40% without taking focus, then titles the pane' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane -Title dispatch -DryRun
+        $out | Should -Match '^psmux -L marvin split-window -h -d -l 40% '
+        $out | Should -Match ' -t marvin:marvin -c '
+        $out | Should -Match ' -- pwsh\.exe -NoExit -NoProfile -Command '
+        $out | Should -Match '; psmux -L marvin select-pane -t \S+ -T dispatch$'
+        $out | Should -Not -Match 'new-window'
+    }
+
+    It 'honors -PaneTarget' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane -PaneTarget work -DryRun
+        $out | Should -Match ' -t marvin:work -c '
+    }
+
+    It 'throws with -Backend wt' {
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend wt -Pane -DryRun } | Should -Throw '-Pane requires -Backend psmux'
+    }
+
+    It 'throws when auto resolves to wt' {
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Pane -DryRun } | Should -Throw '-Pane requires -Backend psmux'
+    }
+
+    It 'refuses when the target window already has a pane with the same title' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn Get-PsmuxPaneList { @([pscustomobject]@{ Id = '%1'; Title = 'marvin'; Active = $true }, [pscustomobject]@{ Id = '%2'; Title = 'dispatch'; Active = $false }) }
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane -Title dispatch } | Should -Throw '*already exists*'
+    }
+
+    It 'refuses when the psmux session is missing' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $false }
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane } | Should -Throw '*mstart -Psmux*'
+    }
 }
 
 Describe 'Close-AgentWindow' {
@@ -248,6 +303,32 @@ Describe 'Close-AgentWindow' {
         Mock -ModuleName Spawn Test-PsmuxSession { $true }
         Mock -ModuleName Spawn Get-PsmuxWindowList { @() }
         { Close-AgentWindow -Name ghost } | Should -Throw '*No window*'
+    }
+}
+
+Describe 'Get-AgentPane' {
+    It 'returns nothing when the session does not exist' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $false }
+        Get-AgentPane | Should -BeNullOrEmpty
+    }
+
+    It 'lists the panes of window marvin by default' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn Get-PsmuxPaneList { @([pscustomobject]@{ Id = '%1'; Title = $Window }) }
+        (Get-AgentPane).Title | Should -Be 'marvin'
+        (Get-AgentPane -Window other).Title | Should -Be 'other'
+    }
+
+    It 'parses list-panes output into Id, Title, Command, Active' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn psmux { $global:LASTEXITCODE = 0; '%1|marvin|node|1'; '%3|dispatch|pwsh|0' }
+        $panes = @(Get-AgentPane)
+        $panes.Count | Should -Be 2
+        $panes[0].Id | Should -Be '%1'
+        $panes[0].Title | Should -Be 'marvin'
+        $panes[0].Command | Should -Be 'node'
+        $panes[0].Active | Should -BeTrue
+        $panes[1].Active | Should -BeFalse
     }
 }
 
