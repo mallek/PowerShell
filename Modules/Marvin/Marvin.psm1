@@ -77,6 +77,10 @@ function Start-MarvinSession {
         panes, and everything survives the terminal closing. Running it again while
         the session exists re-attaches instead of starting a second MARVIN. Detaching
         (prefix + d) closes the tab and leaves every window running.
+    .PARAMETER NoDispatch
+        With -Psmux, skip starting the dispatch window (Start-Dispatcher). The
+        dispatcher starts only when the psmux session is created; re-attaching to an
+        existing session never starts another.
     .PARAMETER DryRun
         Return the command string without launching anything.
     #>
@@ -86,6 +90,7 @@ function Start-MarvinSession {
         [string]$Name = 'MARVIN',
         [switch]$NoRemoteControl,
         [switch]$Psmux,
+        [switch]$NoDispatch,
         [switch]$DryRun
     )
 
@@ -116,7 +121,11 @@ function Start-MarvinSession {
     if ($Psmux) {
         # MARVIN's pane: quick profile (the banner is never seen behind claude), then
         # the same prep and launch as the plain path.
-        $inner = "$prep; `$env:PWSH_PROFILE_QUICK='1'; if (Test-Path -LiteralPath `$PROFILE) { . `$PROFILE }; $marvin"
+        $dispatchCall = ''
+        if (-not $NoDispatch) {
+            $dispatchCall = 'try { Start-Dispatcher | Out-Null } catch { Write-Warning $_ }; '
+        }
+        $inner = "$prep; `$env:PWSH_PROFILE_QUICK='1'; if (Test-Path -LiteralPath `$PROFILE) { . `$PROFILE }; $dispatchCall$marvin"
         $innerEncoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($inner))
 
         # The tab itself only hosts the psmux client, so it needs no profile and no
@@ -172,6 +181,36 @@ function Start-MarvinSession {
     & wt.exe @wtArgs
 }
 
+function Start-Dispatcher {
+    <#
+    .SYNOPSIS
+        Open the dispatch watcher as a window of the marvin psmux session.
+    .DESCRIPTION
+        Thin wrapper over Spawn's Start-AgentSession: launches a Claude session in a
+        psmux window named 'dispatch', seeded from dispatch\kickoff.md in the MARVIN
+        home, with permissions skipped and dispatch\settings.json applied through
+        --settings. Start-MarvinSession -Psmux calls this before launching MARVIN.
+    .PARAMETER Model
+        Model for the watcher session. Defaults to sonnet.
+    .PARAMETER Effort
+        Reasoning effort for the watcher session. Defaults to medium.
+    .PARAMETER DryRun
+        Return the command string without launching anything.
+    #>
+    [CmdletBinding()]
+    param(
+        [ValidateSet('opus', 'sonnet', 'fable', 'haiku')]
+        [string]$Model = 'sonnet',
+        [ValidateSet('low', 'medium', 'high', 'xhigh')]
+        [string]$Effort = 'medium',
+        [switch]$DryRun
+    )
+
+    Start-AgentSession -HandoffFile "$script:MarvinHome\dispatch\kickoff.md" -Model $Model -Effort $Effort `
+        -WorkDir $script:MarvinHome -Title dispatch -Backend psmux -SkipPermissions `
+        -Settings "$script:MarvinHome\dispatch\settings.json" -DryRun:$DryRun
+}
+
 function mcode {
     <#
     .SYNOPSIS
@@ -184,4 +223,5 @@ function mcode {
 }
 
 Set-Alias -Name mstart -Value Start-MarvinSession
-Export-ModuleMember -Function @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-MarvinSession') -Alias 'mstart'
+Set-Alias -Name mdispatch -Value Start-Dispatcher
+Export-ModuleMember -Function @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession') -Alias @('mstart', 'mdispatch')

@@ -1,20 +1,26 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.3.0'
+    ModuleVersion = '1.4.0'
+    RequiredModules = @('Spawn')
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
     Description = 'MARVIN - Manages Appointments, Reads Various Important Notifications. AI Chief of Staff powered by Claude Code.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-MarvinSession')
+    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession')
     CmdletsToExport = @()
     VariablesToExport = @()
-    AliasesToExport = @('mstart')
+    AliasesToExport = @('mstart', 'mdispatch')
     PrivateData = @{
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.4.0
+- Start-Dispatcher (alias mdispatch): opens the dispatch watcher as a window named 'dispatch' in the marvin psmux session, via Spawn's Start-AgentSession with -Backend psmux, -SkipPermissions and -Settings dispatch\settings.json, seeded from dispatch\kickoff.md. Defaults to sonnet at medium effort.
+- Start-MarvinSession -Psmux now starts the dispatcher before launching MARVIN in window 0 (a failure only warns). Because new-session -A ignores the command on re-attach, it starts only when the session is created. Skip it with the new -NoDispatch switch. The plain (non-psmux) path is unchanged.
+- Requires the Spawn module (1.5.0, for -Settings).
+
 Version 1.3.0
 - Start-MarvinSession -Psmux: runs MARVIN as window 0 of the psmux session 'marvin' in namespace 'marvin', inside the agent-relay tab. Spawn 1.4.0 detects that session and opens spawned work as sibling psmux windows, where agent teams get split panes and everything survives the terminal closing. new-session -A re-attaches when the session already exists. Opt-in; plain mstart is unchanged.
 - The psmux path loads the profile in quick mode (PWSH_PROFILE_QUICK=1, no banner) in MARVIN's pane, and the hosting tab runs pwsh with no profile at all.
