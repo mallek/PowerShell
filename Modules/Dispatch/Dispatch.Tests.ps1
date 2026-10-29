@@ -75,3 +75,27 @@ Describe 'Dispatch slugs, pause, inbox, status' {
         $s.Paused | Should -BeFalse
     }
 }
+
+Describe 'Dispatch fix round 1' {
+    BeforeEach { $script:root = Join-Path $TestDrive ([guid]::NewGuid()); New-Item -ItemType Directory $script:root | Out-Null }
+
+    It 'seeds an empty key list into an empty ledger and returns 0' {
+        Initialize-DispatchLedger -Keys @() -Kind jira-triage -Root $script:root | Should -Be 0
+    }
+    It 'reports SpawnedToday and PendingInbox from Get-DispatchStatus' {
+        Add-DispatchLedgerEntry -Key 'a' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
+        $inbox = (Get-DispatchPaths -Root $script:root).Inbox
+        New-Item -ItemType Directory $inbox -Force | Out-Null
+        Set-Content (Join-Path $inbox 'x.md') "---`nkind: slack-reply`n---`nhello"
+        $s = Get-DispatchStatus -Root $script:root
+        $s.SpawnedToday | Should -Be 1
+        $s.PendingInbox | Should -Be 1
+    }
+    It 'does not glue a new entry onto a truncated newline-less last line' {
+        $p = (Get-DispatchPaths -Root $script:root).Ledger
+        [IO.File]::WriteAllText($p, '{"ts":"2026-10-29T0')
+        Add-DispatchLedgerEntry -Key 'fresh' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
+        Test-DispatchSeen -Key 'fresh' -Root $script:root -WarningVariable w | Should -BeTrue
+        @($w).Count | Should -Be 1
+    }
+}

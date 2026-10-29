@@ -23,15 +23,48 @@ function Get-DispatchMountainDate {
     return [TimeZoneInfo]::ConvertTimeFromUtc($Utc.ToUniversalTime(), (Get-DispatchTimeZone)).Date
 }
 
-function Read-DispatchLedger {
-    [CmdletBinding()]
+function Read-DispatchLedgerLines {
     param([string]$Root = $script:DefaultRoot)
 
     $ledger = (Get-DispatchPaths -Root $Root).Ledger
     if (-not (Test-Path -LiteralPath $ledger)) {
-        return
+        return [string[]]@()
     }
-    foreach ($line in [IO.File]::ReadAllLines($ledger)) {
+    $stream = [IO.FileStream]::new($ledger, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $reader = [IO.StreamReader]::new($stream)
+        try {
+            return [string[]]@($reader.ReadToEnd() -split "\r?\n")
+        } finally {
+            $reader.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
+function Get-DispatchSpawnedToday {
+    [CmdletBinding()]
+    param(
+        [datetime]$Now = [DateTime]::UtcNow,
+        [string]$Root = $script:DefaultRoot
+    )
+
+    $today = Get-DispatchMountainDate -Utc $Now
+    $count = 0
+    foreach ($entry in Read-DispatchLedger -Root $Root) {
+        if ($entry.action -eq 'spawned' -and (Get-DispatchMountainDate -Utc (ConvertTo-DispatchUtc $entry.ts)) -eq $today) {
+            $count++
+        }
+    }
+    return $count
+}
+
+function Read-DispatchLedger {
+    [CmdletBinding()]
+    param([string]$Root = $script:DefaultRoot)
+
+    foreach ($line in Read-DispatchLedgerLines -Root $Root) {
         if ([string]::IsNullOrWhiteSpace($line)) {
             continue
         }
@@ -120,7 +153,21 @@ function Add-DispatchLedgerEntry {
         slug = $Slug
         reason = $Reason
     }
-    Add-Content -LiteralPath $ledger -Value ($entry | ConvertTo-Json -Compress)
+    $line = $entry | ConvertTo-Json -Compress
+    if (Test-Path -LiteralPath $ledger) {
+        $stream = [IO.FileStream]::new($ledger, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            if ($stream.Length -gt 0) {
+                $stream.Seek(-1, [IO.SeekOrigin]::End) | Out-Null
+                if ($stream.ReadByte() -ne 10) {
+                    $line = "`n$line"
+                }
+            }
+        } finally {
+            $stream.Dispose()
+        }
+    }
+    Add-Content -LiteralPath $ledger -Value $line
     return [pscustomobject]$entry
 }
 
@@ -138,13 +185,7 @@ function Get-DispatchBudget {
         [string]$Root = $script:DefaultRoot
     )
 
-    $today = Get-DispatchMountainDate -Utc $Now
-    $spawnedToday = 0
-    foreach ($entry in Read-DispatchLedger -Root $Root) {
-        if ($entry.action -eq 'spawned' -and (Get-DispatchMountainDate -Utc (ConvertTo-DispatchUtc $entry.ts)) -eq $today) {
-            $spawnedToday++
-        }
-    }
+    $spawnedToday = Get-DispatchSpawnedToday -Now $Now -Root $Root
     return [pscustomobject]@{
         CycleRemaining = [Math]::Max(0, $PerCycle - $SpawnedThisCycle)
         DayRemaining = [Math]::Max(0, $PerDay - $spawnedToday)
@@ -186,15 +227,15 @@ function Initialize-DispatchLedger {
     [CmdletBinding()]
     [OutputType([int])]
     param(
-        [Parameter(Mandatory)][string[]]$Keys,
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Keys,
         [Parameter(Mandatory)][ValidateSet('slack-new-work', 'slack-review', 'jira-triage')][string]$Kind,
         [string]$Root = $script:DefaultRoot,
         [switch]$Force
     )
 
     $ledger = (Get-DispatchPaths -Root $Root).Ledger
-    if (-not $Force -and (Test-Path -LiteralPath $ledger)) {
-        foreach ($line in [IO.File]::ReadAllLines($ledger)) {
+    if (-not $Force) {
+        foreach ($line in Read-DispatchLedgerLines -Root $Root) {
             if (-not [string]::IsNullOrWhiteSpace($line)) {
                 throw 'Ledger already has entries; pass -Force to seed anyway'
             }
@@ -294,16 +335,12 @@ function Get-DispatchStatus {
     )
 
     $paths = Get-DispatchPaths -Root $Root
-    $today = Get-DispatchMountainDate -Utc $Now
-    $spawnedToday = 0
+    $spawnedToday = Get-DispatchSpawnedToday -Now $Now -Root $Root
     $last = $null
     foreach ($entry in Read-DispatchLedger -Root $Root) {
         $ts = ConvertTo-DispatchUtc $entry.ts
         if ($null -eq $last -or $ts -gt $last) {
             $last = $ts
-        }
-        if ($entry.action -eq 'spawned' -and (Get-DispatchMountainDate -Utc $ts) -eq $today) {
-            $spawnedToday++
         }
     }
 
