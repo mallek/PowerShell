@@ -139,6 +139,21 @@ Describe 'Start-AgentSession' {
         $out | Should -Match '--teammate-mode in-process'
         $out | Should -Match ([regex]::Escape("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS='1'"))
     }
+
+    It 'appends --settings when -Settings is passed' {
+        $sf = Join-Path $TestDrive 'deny.json'; Set-Content $sf '{}'
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Settings $sf -DryRun
+        $out | Should -Match ([regex]::Escape("--settings '$sf'"))
+    }
+
+    It 'omits --settings by default' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out | Should -Not -Match '--settings'
+    }
+
+    It 'throws when the settings file does not exist' {
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Settings (Join-Path $TestDrive 'nope.json') -DryRun } | Should -Throw '*Settings file not found*'
+    }
 }
 
 Describe 'Start-AgentSession psmux backend' {

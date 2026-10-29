@@ -108,6 +108,8 @@ function Start-AgentSession {
         to be explicit.
     .PARAMETER SkipPermissions
         Add --dangerously-skip-permissions (forward authoring phases only).
+    .PARAMETER Settings
+        Path to a Claude Code settings file, passed through as --settings. Must exist.
     .PARAMETER NoRemoteControl
         Opt out of Remote Control. By default every session launches with
         --remote-control (named after the title) so it is findable and steerable
@@ -127,6 +129,7 @@ function Start-AgentSession {
         [string]$Session = $script:PsmuxSession,
         [ValidateSet('low', 'medium', 'high', 'xhigh')][string]$Effort,
         [switch]$Team,
+        [string]$Settings,
         [switch]$SkipPermissions,
         [switch]$NoRemoteControl,
         [switch]$DryRun
@@ -138,9 +141,15 @@ function Start-AgentSession {
     if (-not (Test-Path -LiteralPath $WorkDir -PathType Container)) {
         throw "WorkDir not found: $WorkDir"
     }
+    if ($Settings -and -not (Test-Path -LiteralPath $Settings -PathType Leaf)) {
+        throw "Settings file not found: $Settings"
+    }
 
     $resolvedFile = (Resolve-Path -LiteralPath $HandoffFile).Path
     $resolvedDir = (Resolve-Path -LiteralPath $WorkDir).Path
+    if ($Settings) {
+        $resolvedSettings = (Resolve-Path -LiteralPath $Settings).Path
+    }
 
     if (-not $Title) {
         $Title = [System.IO.Path]::GetFileNameWithoutExtension($resolvedFile)
@@ -201,6 +210,9 @@ function Start-AgentSession {
     }
     if ($SkipPermissions) {
         $claude += ' --dangerously-skip-permissions'
+    }
+    if ($Settings) {
+        $claude += " --settings '$resolvedSettings'"
     }
     if (-not $NoRemoteControl) {
         # The flag's name value is optional and the prompt is positional, so an

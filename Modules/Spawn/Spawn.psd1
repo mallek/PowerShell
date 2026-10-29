@@ -1,6 +1,6 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.4.0'
+    ModuleVersion = '1.5.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -15,6 +15,9 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff', 'psmux')
             ReleaseNotes = @'
+Version 1.5.0
+- Settings parameter: -Settings <path> validates the file exists and passes it through as --settings '<resolved path>', so unattended pipeline sessions can carry a deny-listed settings file.
+
 Version 1.4.0
 - psmux backend: -Backend auto|psmux|wt. auto picks psmux when this process runs inside psmux AND MARVIN's namespaced session (-L marvin, session marvin) exists, else wt. The window is created with an explicit argv (new-window -- pwsh ...), so nothing is typed into a pane and no Enter/C-m ambiguity exists. Refuses to launch when the session is missing or a window with the same name already exists.
 - -Team: runs the session as an agent-team lead (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1; --teammate-mode tmux on psmux, in-process on wt, passed explicitly because a window started with a command skips psmux's claude wrapper). Without -Team, agent teams are set to 0, so every subagent - including ones Claude names on its own - stays in-process and invisible even though psmux turns teams on in every pane.
