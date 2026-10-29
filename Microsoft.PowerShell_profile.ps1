@@ -1,6 +1,21 @@
 # Guard: don't load in NuGet console
 if (Get-Module NuGet) { return }
 
+# Quick mode: agent launchers (spawn, mstart) set PWSH_PROFILE_QUICK=1 before
+# dot-sourcing this profile. Nobody sees the banner in an agent pane, and the
+# interactive-only extras are dead weight there, so skip them. Everything a person
+# needs once the agent exits and the pane is theirs (prompt, git status, fnm,
+# modules) still loads.
+$ProfileQuick = $env:PWSH_PROFILE_QUICK -eq '1'
+
+# Restore ANSI color when launched from a non-interactive parent (e.g. spawned
+# Windows Terminal tabs), where PowerShell mis-detects the console at startup and
+# comes up in PlainText, stripping color from the banner/prompt. No-op in normal
+# interactive tabs (already Ansi) and when output is genuinely redirected.
+if ($PSStyle -and $PSStyle.OutputRendering -eq 'PlainText' -and -not [Console]::IsOutputRedirected) {
+    $PSStyle.OutputRendering = 'Ansi'
+}
+
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
@@ -27,6 +42,7 @@ $scriptsPath = Join-Path $PSScriptRoot "Scripts"
 if (Test-Path $scriptsPath) {
     Resolve-Path "$scriptsPath\*.ps1" |
         Where-Object { -not $_.ProviderPath.Contains(".Tests.") } |
+        Where-Object { -not ($ProfileQuick -and (Split-Path -Leaf $_.ProviderPath) -eq 'Banner.ps1') } |
         ForEach-Object { . $_.ProviderPath }
 }
 
@@ -44,7 +60,7 @@ if ($host.Name -eq 'ConsoleHost') {
 }
 
 # fzf fuzzy finder (install: winget install junegunn.fzf; Install-Module PSFzf)
-if (Get-Module -ListAvailable PSFzf -ErrorAction SilentlyContinue) {
+if (-not $ProfileQuick -and (Get-Module -ListAvailable PSFzf -ErrorAction SilentlyContinue)) {
     Import-Module PSFzf
     Set-PsFzfOption -PSReadlineChordProvider 'Ctrl+T' -PSReadlineChordReverseHistory 'Ctrl+R'
     Set-PSReadLineKeyHandler -Key Ctrl+r -ScriptBlock { Invoke-FuzzyHistory }
@@ -197,3 +213,4 @@ function tapestry {
 # Cleanup
 # ---------------------------------------------------------------------------
 Remove-Variable vsPath -ErrorAction SilentlyContinue
+Remove-Variable ProfileQuick -ErrorAction SilentlyContinue

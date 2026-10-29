@@ -1,20 +1,26 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.3.0'
+    ModuleVersion = '1.4.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
-    Description = 'Spawn - launches a fresh agent CLI session in a new Windows Terminal tab, pointed at a self-contained handoff/kickoff file.'
+    Description = 'Spawn - launches a fresh agent CLI session in a new psmux window or Windows Terminal tab, pointed at a self-contained handoff/kickoff file.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('Start-AgentSession')
+    FunctionsToExport = @('Start-AgentSession', 'Get-AgentWindow', 'Close-AgentWindow')
     CmdletsToExport = @()
     VariablesToExport = @()
     AliasesToExport = @('spawn')
     PrivateData = @{
         PSData = @{
-            Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff')
+            Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff', 'psmux')
             ReleaseNotes = @'
+Version 1.4.0
+- psmux backend: -Backend auto|psmux|wt. auto picks psmux when this process runs inside psmux AND MARVIN's namespaced session (-L marvin, session marvin) exists, else wt. The window is created with an explicit argv (new-window -- pwsh ...), so nothing is typed into a pane and no Enter/C-m ambiguity exists. Refuses to launch when the session is missing or a window with the same name already exists.
+- -Team: runs the session as an agent-team lead (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1; --teammate-mode tmux on psmux, in-process on wt, passed explicitly because a window started with a command skips psmux's claude wrapper). Without -Team, agent teams are set to 0, so every subagent - including ones Claude names on its own - stays in-process and invisible even though psmux turns teams on in every pane.
+- Quick profile: pwsh starts with -NoProfile, then the launch sets PWSH_PROFILE_QUICK=1 and dot-sources $PROFILE, which skips the startup banner and PSFzf. Applies to both backends; an env var alone cannot reach a wt tab.
+- Get-AgentWindow lists the psmux session's windows (name, dead flag, foreground command, pane count). Close-AgentWindow kills exactly one named window and refuses MARVIN's own; nothing in this module ever calls kill-server.
+
 Version 1.3.0
 - Effort parameter: --effort low/medium/high/xhigh, independent of Model (Model sets the capability ceiling, Effort sets how much reasoning is spent under it). 'max' is rejected at launch time on purpose - it is an in-session escalation made by someone watching the work, not a level chosen blind.
 - Clear inherited NO_COLOR and force truecolor (FORCE_COLOR=3, COLORTERM=truecolor). Spawning from inside an agent tool call leaked NO_COLOR=1 into the new tab, rendering the spawned CLI monochrome.

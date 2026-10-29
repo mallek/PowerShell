@@ -11,6 +11,12 @@ $script:MarvinHome = Join-Path $env:USERPROFILE 'marvin'
 # separate window instead of joining this session's tab group.
 $script:MarvinWindow = 'agent-relay'
 
+# psmux namespace and session for Start-MarvinSession -Psmux. Must match the Spawn
+# module's $script:PsmuxNamespace / $script:PsmuxSession, or spawned windows land
+# in a server MARVIN is not in.
+$script:MarvinPsmuxNamespace = 'marvin'
+$script:MarvinPsmuxSession = 'marvin'
+
 function Show-MarvinBanner {
     Import-Module Write-Ascii -ErrorAction SilentlyContinue
     if (Get-Command Write-Ascii -ErrorAction SilentlyContinue) {
@@ -64,6 +70,13 @@ function Start-MarvinSession {
         the group that is not findable or steerable from the app.
     .PARAMETER NoRemoteControl
         Opt out of Remote Control, matching the Spawn module's switch of the same name.
+    .PARAMETER Psmux
+        Run MARVIN as window 0 of a psmux session (namespace 'marvin', session
+        'marvin') inside the Windows Terminal tab, instead of directly in the tab.
+        Spawned sessions then open as sibling psmux windows, agent teams get split
+        panes, and everything survives the terminal closing. Running it again while
+        the session exists re-attaches instead of starting a second MARVIN. Detaching
+        (prefix + d) closes the tab and leaves every window running.
     .PARAMETER DryRun
         Return the command string without launching anything.
     #>
@@ -72,6 +85,7 @@ function Start-MarvinSession {
         [string]$Window = $script:MarvinWindow,
         [string]$Name = 'MARVIN',
         [switch]$NoRemoteControl,
+        [switch]$Psmux,
         [switch]$DryRun
     )
 
@@ -99,6 +113,30 @@ function Start-MarvinSession {
 
     $command = "$prep; $marvin"
 
+    if ($Psmux) {
+        # MARVIN's pane: quick profile (the banner is never seen behind claude), then
+        # the same prep and launch as the plain path.
+        $inner = "$prep; `$env:PWSH_PROFILE_QUICK='1'; if (Test-Path -LiteralPath `$PROFILE) { . `$PROFILE }; $marvin"
+        $innerEncoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($inner))
+
+        # The tab itself only hosts the psmux client, so it needs no profile and no
+        # -NoExit: detaching ends the client and closes the tab. The prep runs here too
+        # so a freshly started server inherits a clean environment, and TMUX is cleared
+        # so psmux's nesting guard never mistakes this for a pane inside a session.
+        # new-session -A attaches when the session already exists and ignores the
+        # command, so a second mstart -Psmux never starts a second MARVIN.
+        $command = "$prep; `$env:TMUX=`$null; psmux -L $script:MarvinPsmuxNamespace new-session -A " +
+                   "-s $script:MarvinPsmuxSession -n $script:MarvinPsmuxSession -c '$script:MarvinHome' " +
+                   "-- pwsh.exe -NoExit -NoProfile -EncodedCommand $innerEncoded"
+        $displayCommand = "$prep; `$env:TMUX=`$null; psmux -L $script:MarvinPsmuxNamespace new-session -A " +
+                          "-s $script:MarvinPsmuxSession -n $script:MarvinPsmuxSession -c '$script:MarvinHome' " +
+                          "-- pwsh.exe -NoExit -NoProfile -Command `"$inner`""
+        $shellArgs = @('pwsh.exe', '-NoProfile')
+    } else {
+        $displayCommand = $command
+        $shellArgs = @('pwsh.exe', '-NoExit')
+    }
+
     # wt.exe treats ';' as its own command/tab separator even inside a quoted argument
     # after '--', so the multi-statement command above would be shredded into extra
     # tabs. Base64/UTF-16LE encode it: the payload is pure alphanumerics, so nothing
@@ -110,8 +148,8 @@ function Start-MarvinSession {
         'new-tab',
         '-d', $script:MarvinHome,
         '--title', 'MARVIN',
-        '--', 'pwsh.exe', '-NoExit', '-EncodedCommand', $encoded
-    )
+        '--'
+    ) + $shellArgs + @('-EncodedCommand', $encoded)
 
     if ($DryRun) {
         # Human-readable rendering only - shows the DECODED command, not the Base64 blob.
@@ -120,8 +158,8 @@ function Start-MarvinSession {
             'new-tab',
             '-d', $script:MarvinHome,
             '--title', 'MARVIN',
-            '--', 'pwsh.exe', '-NoExit', '-Command', $command
-        )
+            '--'
+        ) + $shellArgs + @('-Command', $displayCommand)
         return 'wt.exe ' + (($displayArgs | ForEach-Object {
             if ($_ -match '\s') {
                 '"' + $_ + '"'

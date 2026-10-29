@@ -1,6 +1,6 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.2.0'
+    ModuleVersion = '1.3.0'
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -15,6 +15,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.3.0
+- Start-MarvinSession -Psmux: runs MARVIN as window 0 of the psmux session 'marvin' in namespace 'marvin', inside the agent-relay tab. Spawn 1.4.0 detects that session and opens spawned work as sibling psmux windows, where agent teams get split panes and everything survives the terminal closing. new-session -A re-attaches when the session already exists. Opt-in; plain mstart is unchanged.
+- The psmux path loads the profile in quick mode (PWSH_PROFILE_QUICK=1, no banner) in MARVIN's pane, and the hosting tab runs pwsh with no profile at all.
+
 Version 1.2.0
 - Start-MarvinSession now names the session for Remote Control (--remote-control, default 'MARVIN'), passed through `marvin`'s existing @args forwarding so that function needed no changes. Spawn names every session it launches, so without this the MARVIN session was the one tab in the group that was not findable or steerable from the app. Override with -Name, or opt out with -NoRemoteControl to match Spawn's switch of the same name. The name is sanitized the same way Spawn sanitizes its own.
 
