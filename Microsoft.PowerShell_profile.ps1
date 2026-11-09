@@ -176,8 +176,8 @@ function kraken {
 # Docker (native engine in WSL2 / Ubuntu) -- forward CLI from PowerShell
 # ---------------------------------------------------------------------------
 # `docker compose ...` rides along for free (compose is a docker subcommand).
-function docker     { wsl.exe -d Ubuntu docker @args }
-function lazydocker { wsl.exe -d Ubuntu lazydocker @args }
+function docker     { wsl.exe docker @args }
+function lazydocker { wsl.exe lazydocker @args }
 Set-Alias lzd lazydocker
 
 # Tapestry CLI -- runs the NATIVE WSL/Ubuntu install, not the Windows fnm one.
@@ -190,7 +190,7 @@ function tapestry {
     $cleanPath = "${nodeBin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     $p         = $PWD.ProviderPath   # e.g. D:\Skunkworks\legends-forgotten
     $wslCwd    = '/mnt/' + $p.Substring(0,1).ToLower() + ($p.Substring(2) -replace '\\','/')
-    wsl.exe -d Ubuntu --cd "$wslCwd" -e env "PATH=$cleanPath" tapestry @args
+    wsl.exe --cd "$wslCwd" -e env "PATH=$cleanPath" tapestry @args
 }
 
 # ---------------------------------------------------------------------------
