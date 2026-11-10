@@ -1,6 +1,6 @@
 @{
     RootModule = 'DeepClaude.psm1'
-    ModuleVersion = '1.1.1'
+    ModuleVersion = '1.2.0'
     GUID = '3b8e5f1a-7c24-4d90-a6e3-91d5c2f08b47'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -15,6 +15,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'DeepSeek')
             ReleaseNotes = @'
+Version 1.2.0
+- The key now comes from a 1Password Environment by default, through the OpEnv module (openv). It is injected into the claude process only and never enters the PowerShell session. -OpEnvName picks the stored token (default deepclaude); the Environment must hold ANTHROPIC_AUTH_TOKEN.
+- -KeyFile still works and turns the 1Password path off. With no stored token the old default key file is tried.
+
 Version 1.1.1
 - Key file may be an Export-Clixml SecureString (DPAPI-encrypted) as well as a plaintext key or NAME=key line. Fixes the multi-line header error when a Clixml file was read as plaintext.
 

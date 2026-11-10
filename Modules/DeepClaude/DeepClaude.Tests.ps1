@@ -35,7 +35,8 @@ Describe 'Start-DeepClaude' {
         ConvertTo-SecureString 'sk-clixml-secret' -AsPlainText -Force | Export-Clixml -LiteralPath $script:kf
         $key = & (Get-Module DeepClaude) { param($p) Read-DeepSeekKey -Path $p } $script:kf
         $key | Should -Be 'sk-clixml-secret'
-        $key | Should -Not -Match '[
+        $key | Should -Not -Match '[
+
 ]'
     }
 
@@ -62,6 +63,40 @@ Describe 'Start-DeepClaude' {
     It 'omits CLAUDE_CONFIG_DIR with -NoIsolation' {
         Set-Content -LiteralPath $script:kf -Value 'sk-x'
         (Start-DeepClaude -KeyFile $script:kf -NoIsolation -DryRun) | Should -Not -Match 'CLAUDE_CONFIG_DIR'
+    }
+
+    Context 'key from a 1Password Environment' {
+        BeforeEach {
+            $script:oldOpHome = $env:OPENV_HOME
+            $env:OPENV_HOME = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            Import-Module OpEnv -Force
+            # Not a real token. Right shape only.
+            $fake = ConvertTo-SecureString -String ('ops_' + ('Ab3_-' * 24)) -AsPlainText -Force
+            Save-OpToken -Name deepclaude -EnvironmentId 'abcdefghij0123456789abcdef' -Token $fake 6>$null
+        }
+
+        AfterEach {
+            $env:OPENV_HOME = $script:oldOpHome
+        }
+
+        It 'launches through openv and keeps the key out of this session' {
+            $out = Start-DeepClaude -DryRun --continue
+            $out | Should -Match "ANTHROPIC_AUTH_TOKEN=\(from 1Password Environment 'deepclaude'\)"
+            $out | Should -Match 'openv deepclaude -NoMasking -- claude --continue'
+            $out | Should -Not -Match 'ops_'
+        }
+
+        It 'prefers an explicit key file over the Environment' {
+            Set-Content -LiteralPath $script:kf -Value 'sk-fromfile'
+            $out = Start-DeepClaude -KeyFile $script:kf -DryRun
+            $out | Should -Match 'ANTHROPIC_AUTH_TOKEN=\*\*\*'
+            $out | Should -Not -Match 'openv'
+        }
+
+        # Skipped on a machine that still has the old key file, so the test never reads a real key.
+        It 'falls back to the key file when no token is stored for that name' -Skip:(Test-Path (Join-Path $HOME '.secrets\deepseek-key.env')) {
+            { Start-DeepClaude -OpEnvName nothere -DryRun } | Should -Throw '*No DeepSeek key file*'
+        }
     }
 
     It 'passes extra arguments through to claude' {
