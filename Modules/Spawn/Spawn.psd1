@@ -1,13 +1,13 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.6.0'
+    ModuleVersion = '1.7.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
     Description = 'Spawn - launches a fresh agent CLI session in a new psmux window or Windows Terminal tab, pointed at a self-contained handoff/kickoff file.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('Start-AgentSession', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow')
+    FunctionsToExport = @('Start-AgentSession', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText')
     CmdletsToExport = @()
     VariablesToExport = @()
     AliasesToExport = @('spawn')

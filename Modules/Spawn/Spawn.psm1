@@ -180,6 +180,9 @@ function Start-AgentSession {
 
     $resolvedFile = (Resolve-Path -LiteralPath $HandoffFile).Path
     $resolvedDir = (Resolve-Path -LiteralPath $WorkDir).Path
+    if (-not (Test-AgentWorkDirTrust -WorkDir $resolvedDir)) {
+        throw "WorkDir not trusted by Claude Code: $resolvedDir. Open claude there once and accept the trust prompt, then retry. An untrusted spawn hangs on that prompt."
+    }
     if ($Settings) {
         $resolvedSettings = (Resolve-Path -LiteralPath $Settings).Path
     }
@@ -468,5 +471,99 @@ function Close-AgentWindow {
     }
 }
 
+function Test-AgentWorkDirTrust {
+    <#
+    .SYNOPSIS
+        True when Claude Code has accepted the workspace trust prompt for a directory.
+    .DESCRIPTION
+        Reads ~/.claude.json read-only. A directory counts as trusted when it, or any
+        parent, has hasTrustDialogAccepted = true. Keys are compared ignoring case,
+        because the file holds both 'D:/source/Atlas' and 'D:/source/atlas'. Never
+        writes the file: Claude sessions rewrite it constantly, and a second writer
+        could lose their changes.
+    .PARAMETER WorkDir
+        Directory to check.
+    .PARAMETER ConfigPath
+        Override for tests. Defaults to ~/.claude.json.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$WorkDir,
+        [string]$ConfigPath = (Join-Path $HOME '.claude.json')
+    )
+
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        return $false
+    }
+    $config = Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json -AsHashtable
+    if (-not $config.projects) {
+        return $false
+    }
+    $trusted = @($config.projects.Keys | Where-Object { $config.projects[$_].hasTrustDialogAccepted -eq $true })
+
+    $dir = [System.IO.Path]::GetFullPath($WorkDir).TrimEnd('\', '/')
+    while ($dir) {
+        $key = $dir -replace '\\', '/'
+        if ($trusted | Where-Object { $_ -ieq $key }) {
+            return $true
+        }
+        $parent = [System.IO.Path]::GetDirectoryName($dir)
+        if (-not $parent -or $parent -eq $dir) {
+            break
+        }
+        $dir = $parent.TrimEnd('\', '/')
+    }
+    return $false
+}
+
+function Get-AgentPaneText {
+    <#
+    .SYNOPSIS
+        The last non-blank lines of a spawned window's pane, without switching to it.
+    .DESCRIPTION
+        Runs psmux capture-pane on the window's active pane and returns the trailing
+        non-blank lines as strings. Returns nothing when the window does not exist.
+    .PARAMETER Name
+        Window name, as shown by Get-AgentWindow.
+    .PARAMETER Lines
+        How many trailing non-blank lines to return. Default 5.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [int]$Lines = 5,
+        [string]$Namespace = $script:PsmuxNamespace,
+        [string]$Session = $script:PsmuxSession
+    )
+
+    if (-not (Get-AgentWindow -Name $Name -Namespace $Namespace -Session $Session)) {
+        return
+    }
+    $text = & psmux -L $Namespace capture-pane -p -t "${Session}:$Name"
+    if ($LASTEXITCODE -ne 0) {
+        throw "psmux capture-pane failed with exit code $LASTEXITCODE"
+    }
+    return Select-PaneContent -Text $text -Lines $Lines
+}
+
+function Select-PaneContent {
+    # Claude Code's footer (rule lines, the empty input prompt, the permission-mode and
+    # update hints) ends every pane, so it is dropped to leave the session's real output.
+    param([string[]]$Text, [int]$Lines)
+    $chrome = @(
+        '^\s*[─━-]{10,}\s*$',
+        '^\s*❯\s*$',
+        'shift\+tab to cycle',
+        '\? for shortcuts',
+        'Update installed',
+        'new messages \(ctrl\+End\)',
+        'Compacted while idle'
+    )
+    return @($Text | Where-Object {
+            $line = $_
+            $line -and $line.Trim() -and -not ($chrome | Where-Object { $line -match $_ })
+        } | ForEach-Object { $_.Trim() }) | Select-Object -Last $Lines
+}
+
 Set-Alias -Name spawn -Value Start-AgentSession
-Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow') -Alias 'spawn'
+Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText') -Alias 'spawn'

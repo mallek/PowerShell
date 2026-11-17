@@ -13,6 +13,7 @@ Describe 'Start-AgentSession' {
         $script:hf = Join-Path $TestDrive 'topic--plan.md'
         Set-Content -LiteralPath $script:hf -Value '# handoff'
         $script:wd = $TestDrive
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
     }
 
     It 'builds a wt.exe command with the named window, model, and fixed prompt' {
@@ -167,6 +168,7 @@ Describe 'Start-AgentSession psmux backend' {
         $script:hf = Join-Path $TestDrive 'topic--plan.md'
         Set-Content -LiteralPath $script:hf -Value '# handoff'
         $script:wd = $TestDrive
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
         $env:TMUX = $null
     }
 
@@ -252,6 +254,7 @@ Describe 'Start-AgentSession pane mode' {
         $script:hf = Join-Path $TestDrive 'topic--plan.md'
         Set-Content -LiteralPath $script:hf -Value '# handoff'
         $script:wd = $TestDrive
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
         $env:TMUX = $null
     }
 
@@ -342,5 +345,75 @@ Describe 'Get-AgentWindow' {
         Mock -ModuleName Spawn Test-PsmuxSession { $true }
         Mock -ModuleName Spawn Get-PsmuxWindowList { @([pscustomobject]@{ Name = 'a' }, [pscustomobject]@{ Name = 'b' }) }
         (Get-AgentWindow -Name b).Name | Should -Be 'b'
+    }
+}
+
+Describe 'Start-AgentSession workspace trust' {
+    It 'refuses to launch into a directory Claude Code has not trusted' {
+        $hf = Join-Path $TestDrive 'topic--plan.md'
+        Set-Content -LiteralPath $hf -Value '# handoff'
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $false }
+        { Start-AgentSession -HandoffFile $hf -Model sonnet -WorkDir $TestDrive -DryRun } | Should -Throw '*not trusted*'
+    }
+}
+
+Describe 'Test-AgentWorkDirTrust' {
+    BeforeEach {
+        $script:cfg = Join-Path $TestDrive 'claude.json'
+        $script:repo = Join-Path $TestDrive 'source\Repo'
+        New-Item -ItemType Directory -Force -Path $script:repo | Out-Null
+        $script:key = { param($p) [System.IO.Path]::GetFullPath($p).TrimEnd('\').Replace('\', '/') }
+    }
+
+    It 'is true for a directory with the trust flag' {
+        $k = & $script:key $script:repo
+        @{ projects = @{ $k = @{ hasTrustDialogAccepted = $true } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:cfg
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath $script:cfg | Should -BeTrue
+    }
+
+    It 'is true when a parent is trusted, ignoring case' {
+        $k = (& $script:key (Join-Path $TestDrive 'source')).ToUpperInvariant()
+        @{ projects = @{ $k = @{ hasTrustDialogAccepted = $true } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:cfg
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath $script:cfg | Should -BeTrue
+    }
+
+    It 'is false when the entry exists without the flag' {
+        $k = & $script:key $script:repo
+        @{ projects = @{ $k = @{ allowedTools = @() } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:cfg
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath $script:cfg | Should -BeFalse
+    }
+
+    It 'is false when the config file is missing' {
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath (Join-Path $TestDrive 'nope.json') | Should -BeFalse
+    }
+}
+
+Describe 'Get-AgentPaneText' {
+    It 'returns nothing when the window does not exist' {
+        Mock -ModuleName Spawn Get-AgentWindow { }
+        Get-AgentPaneText -Name ghost | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Select-PaneContent' {
+    It 'drops the Claude Code footer and keeps real output' {
+        InModuleScope Spawn {
+            $pane = @(
+                'Review written to inbox.',
+                '',
+                ('─' * 40),
+                '❯ ',
+                ('─' * 40),
+                '  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+            )
+            Select-PaneContent -Text $pane -Lines 2 | Should -Be @('Review written to inbox.')
+        }
+    }
+
+    It 'keeps a trust prompt, which is what a stall looks like' {
+        InModuleScope Spawn {
+            $pane = @(' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel')
+            (Select-PaneContent -Text $pane -Lines 3) -join "`n" | Should -Match 'Yes, I trust this folder'
+        }
     }
 }
