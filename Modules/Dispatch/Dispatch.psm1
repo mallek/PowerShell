@@ -1,4 +1,10 @@
 $script:DefaultRoot = 'C:\Users\travishaley\marvin\state\dispatcher'
+$script:ActiveStartHour = 7
+$script:ActiveEndHour = 18
+$script:MinWakeSeconds = 60
+$script:MaxWakeSeconds = 3600
+$script:StaleAfterMinutes = 30
+$script:QuietStaleAfterMinutes = 90
 
 function Get-DispatchTimeZone {
     try {
@@ -171,10 +177,48 @@ function Add-DispatchLedgerEntry {
     return [pscustomobject]$entry
 }
 
+function Get-DispatchBudgetOverride {
+    [CmdletBinding()]
+    param(
+        [datetime]$Now = [DateTime]::UtcNow,
+        [string]$Root = $script:DefaultRoot
+    )
+
+    $path = Join-Path $Root 'budget-override.json'
+    if (-not (Test-Path -LiteralPath $path)) {
+        return $null
+    }
+    try {
+        $override = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        Write-Warning "Ignoring malformed budget override: $path"
+        return $null
+    }
+    $date = $override.date
+    if ($date -is [datetime]) {
+        $date = $date.ToString('yyyy-MM-dd')
+    }
+    $today = (Get-DispatchMountainDate -Utc $Now).ToString('yyyy-MM-dd')
+    if ([string]$date -ne $today) {
+        return $null
+    }
+    $perDay = 0
+    if (-not [int]::TryParse([string]$override.perDay, [ref]$perDay) -or $perDay -lt 1) {
+        Write-Warning "Ignoring budget override with no usable perDay: $path"
+        return $null
+    }
+    return $perDay
+}
+
 function Get-DispatchBudget {
     <#
     .SYNOPSIS
     Returns the remaining per-cycle and per-day spawn allowance. The day is the America/Denver calendar date.
+    .DESCRIPTION
+    When -PerDay is not passed, a one-day override is read from <Root>\budget-override.json:
+    {"date":"yyyy-MM-dd","perDay":16,"reason":"..."}. It applies only while "date" is today's
+    America/Denver date, so it lapses by itself at midnight. A missing, malformed or other-day file
+    leaves the default cap. An explicit -PerDay always wins.
     #>
     [CmdletBinding()]
     param(
@@ -185,10 +229,22 @@ function Get-DispatchBudget {
         [string]$Root = $script:DefaultRoot
     )
 
+    $effectivePerDay = $PerDay
+    $overridden = $false
+    if (-not $PSBoundParameters.ContainsKey('PerDay')) {
+        $override = Get-DispatchBudgetOverride -Now $Now -Root $Root
+        if ($null -ne $override) {
+            $effectivePerDay = $override
+            $overridden = $true
+        }
+    }
+
     $spawnedToday = Get-DispatchSpawnedToday -Now $Now -Root $Root
     return [pscustomobject]@{
         CycleRemaining = [Math]::Max(0, $PerCycle - $SpawnedThisCycle)
-        DayRemaining = [Math]::Max(0, $PerDay - $spawnedToday)
+        DayRemaining = [Math]::Max(0, $effectivePerDay - $spawnedToday)
+        PerDay = $effectivePerDay
+        Overridden = $overridden
     }
 }
 
@@ -323,12 +379,61 @@ function Complete-DispatchInbox {
     Move-Item -LiteralPath (Join-Path $paths.Inbox $Name) -Destination (Join-Path $paths.InboxDone $Name) -Force
 }
 
+function Get-DispatchQuietHours {
+    <#
+    .SYNOPSIS
+    Says whether the dispatcher is in quiet hours and how long to sleep before the next wake.
+    Active hours are Monday to Friday, 07:00 to 18:00 America/Denver; everything else is quiet.
+    WakeSeconds never sleeps past the end of quiet hours and stays inside the wake timer's
+    60 to 3600 second range.
+    #>
+    [CmdletBinding()]
+    param(
+        [datetime]$Now = [DateTime]::UtcNow
+    )
+
+    $tz = Get-DispatchTimeZone
+    $nowUtc = $Now.ToUniversalTime()
+    $local = [TimeZoneInfo]::ConvertTimeFromUtc($nowUtc, $tz)
+    $weekend = $local.DayOfWeek -in @([DayOfWeek]::Saturday, [DayOfWeek]::Sunday)
+    $active = (-not $weekend) -and $local.Hour -ge $script:ActiveStartHour -and $local.Hour -lt $script:ActiveEndHour
+    if ($active) {
+        return [pscustomobject]@{
+            Quiet = $false
+            EndsUtc = $null
+            WakeSeconds = $null
+        }
+    }
+
+    $endsUtc = $null
+    foreach ($offset in 0..3) {
+        $day = $local.Date.AddDays($offset)
+        if ($day.DayOfWeek -in @([DayOfWeek]::Saturday, [DayOfWeek]::Sunday)) {
+            continue
+        }
+        $start = [DateTime]::SpecifyKind($day.AddHours($script:ActiveStartHour), [DateTimeKind]::Unspecified)
+        if ($start -gt $local) {
+            $endsUtc = [TimeZoneInfo]::ConvertTimeToUtc($start, $tz)
+            break
+        }
+    }
+
+    $remaining = [int][Math]::Ceiling(($endsUtc - $nowUtc).TotalSeconds)
+    return [pscustomobject]@{
+        Quiet = $true
+        EndsUtc = $endsUtc
+        WakeSeconds = [Math]::Min($script:MaxWakeSeconds, [Math]::Max($script:MinWakeSeconds, $remaining))
+    }
+}
+
 function Get-DispatchStatus {
     <#
     .SYNOPSIS
     Summarizes pause state, pending inbox, spawns today, and time since the last cycle heartbeat
-    (the newest cycle ok, cycle degraded, or cycle paused line in log.md; dry-run lines and the
-    ledger are ignored).
+    (the newest cycle ok, cycle degraded, cycle paused, or cycle quiet line in log.md; dry-run
+    lines and the ledger are ignored). StaleAfterMinutes is how long that heartbeat may age
+    before the dispatcher counts as stale: longer after a quiet heartbeat, because quiet wakes
+    are up to an hour apart.
     #>
     [CmdletBinding()]
     param(
@@ -339,12 +444,19 @@ function Get-DispatchStatus {
     $paths = Get-DispatchPaths -Root $Root
     $spawnedToday = Get-DispatchSpawnedToday -Now $Now -Root $Root
     $last = $null
+    $kind = $null
     if (Test-Path -LiteralPath $paths.Log) {
-        $pattern = '^- (\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d) (cycle ok|cycle degraded|cycle paused)'
+        $pattern = '^- (\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d) cycle (ok|degraded|paused|quiet)'
         $lastLine = Get-Content -LiteralPath $paths.Log | Where-Object { $_ -match $pattern } | Select-Object -Last 1
         if ($lastLine -match $pattern) {
             $last = [DateTimeOffset]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture).UtcDateTime
+            $kind = $Matches[2]
         }
+    }
+
+    $staleAfter = $script:StaleAfterMinutes
+    if ($kind -eq 'quiet') {
+        $staleAfter = $script:QuietStaleAfterMinutes
     }
 
     $minutes = $null
@@ -357,7 +469,9 @@ function Get-DispatchStatus {
         SpawnedToday = $spawnedToday
         LastCycleUtc = $last
         MinutesSinceCycle = $minutes
+        LastCycleKind = $kind
+        StaleAfterMinutes = $staleAfter
     }
 }
 
-Export-ModuleMember -Function Get-DispatchPaths, Test-DispatchPaused, Test-DispatchSeen, Add-DispatchLedgerEntry, Get-DispatchBudget, New-DispatchSlug, Initialize-DispatchLedger, Write-DispatchLog, Get-DispatchInbox, Complete-DispatchInbox, Get-DispatchStatus
+Export-ModuleMember -Function Get-DispatchPaths, Test-DispatchPaused, Test-DispatchSeen, Add-DispatchLedgerEntry, Get-DispatchBudget, New-DispatchSlug, Initialize-DispatchLedger, Write-DispatchLog, Get-DispatchInbox, Complete-DispatchInbox, Get-DispatchStatus, Get-DispatchQuietHours

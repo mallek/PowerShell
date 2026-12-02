@@ -42,6 +42,43 @@ Describe 'Dispatch budget' {
     It 'subtracts SpawnedThisCycle from the per-cycle cap' {
         (Get-DispatchBudget -SpawnedThisCycle 1 -Root $script:root).CycleRemaining | Should -Be 1
     }
+    It 'applies a budget override dated today (Mountain) and reports it' {
+        $now = [datetime]::Parse('2026-10-30T18:00:00Z').ToUniversalTime()
+        Set-Content -LiteralPath (Join-Path $script:root 'budget-override.json') -Value '{"date":"2026-10-30","perDay":16,"reason":"backlog"}'
+        $b = Get-DispatchBudget -Now $now -Root $script:root
+        $b.DayRemaining | Should -Be 16
+        $b.PerDay | Should -Be 16
+        $b.Overridden | Should -BeTrue
+    }
+    It 'uses the Mountain date for the override, not UTC' {
+        Set-Content -LiteralPath (Join-Path $script:root 'budget-override.json') -Value '{"date":"2026-10-29","perDay":16}'
+        $lateMountain = [datetime]::Parse('2026-10-30T05:55:00Z').ToUniversalTime()
+        (Get-DispatchBudget -Now $lateMountain -Root $script:root).DayRemaining | Should -Be 16
+        $nextMountain = [datetime]::Parse('2026-10-30T06:15:00Z').ToUniversalTime()
+        (Get-DispatchBudget -Now $nextMountain -Root $script:root).DayRemaining | Should -Be 10
+    }
+    It 'ignores an override dated another day' {
+        $now = [datetime]::Parse('2026-10-31T18:00:00Z').ToUniversalTime()
+        Set-Content -LiteralPath (Join-Path $script:root 'budget-override.json') -Value '{"date":"2026-10-30","perDay":16}'
+        $b = Get-DispatchBudget -Now $now -Root $script:root
+        $b.DayRemaining | Should -Be 10
+        $b.Overridden | Should -BeFalse
+    }
+    It 'lets an explicit -PerDay win over the override' {
+        $now = [datetime]::Parse('2026-10-30T18:00:00Z').ToUniversalTime()
+        Set-Content -LiteralPath (Join-Path $script:root 'budget-override.json') -Value '{"date":"2026-10-30","perDay":16}'
+        (Get-DispatchBudget -PerDay 4 -Now $now -Root $script:root).DayRemaining | Should -Be 4
+    }
+    It 'ignores a malformed or unusable override with a warning' {
+        $now = [datetime]::Parse('2026-10-30T18:00:00Z').ToUniversalTime()
+        $p = Join-Path $script:root 'budget-override.json'
+        Set-Content -LiteralPath $p -Value '{"date":"2026-10-3'
+        (Get-DispatchBudget -Now $now -Root $script:root -WarningVariable w1 -WarningAction SilentlyContinue).DayRemaining | Should -Be 10
+        $w1 | Should -Not -BeNullOrEmpty
+        Set-Content -LiteralPath $p -Value '{"date":"2026-10-30","perDay":"lots"}'
+        (Get-DispatchBudget -Now $now -Root $script:root -WarningVariable w2 -WarningAction SilentlyContinue).DayRemaining | Should -Be 10
+        $w2 | Should -Not -BeNullOrEmpty
+    }
 }
 
 Describe 'Dispatch slugs, pause, inbox, status' {
@@ -96,6 +133,25 @@ Describe 'Dispatch slugs, pause, inbox, status' {
         $s.MinutesSinceCycle | Should -BeGreaterOrEqual 19
         $s.MinutesSinceCycle | Should -BeLessThan 30
     }
+    It 'counts a cycle quiet line as a heartbeat and allows it to age longer' {
+        $log = (Get-DispatchPaths -Root $script:root).Log
+        $a = [DateTimeOffset]::Now.AddMinutes(-120).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        $b = [DateTimeOffset]::Now.AddMinutes(-50).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        Add-Content -LiteralPath $log -Value "- $a cycle ok: 0 candidates, 0 spawned, 0 deferred"
+        Add-Content -LiteralPath $log -Value "- $b cycle quiet"
+        $s = Get-DispatchStatus -Root $script:root
+        $s.MinutesSinceCycle | Should -BeGreaterOrEqual 49
+        $s.MinutesSinceCycle | Should -BeLessThan 60
+        $s.LastCycleKind | Should -Be 'quiet'
+        $s.StaleAfterMinutes | Should -Be 90
+    }
+    It 'keeps the 30 minute stale limit after an ordinary heartbeat' {
+        $stamp = [DateTimeOffset]::Now.AddMinutes(-5).ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
+        Add-Content -LiteralPath (Get-DispatchPaths -Root $script:root).Log -Value "- $stamp cycle ok: 0 candidates, 0 spawned, 0 deferred"
+        $s = Get-DispatchStatus -Root $script:root
+        $s.LastCycleKind | Should -Be 'ok'
+        $s.StaleAfterMinutes | Should -Be 30
+    }
     It 'returns null minutes when no heartbeat exists' {
         $stamp = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm zzz', [cultureinfo]::InvariantCulture)
         Add-Content -LiteralPath (Get-DispatchPaths -Root $script:root).Log -Value "- $stamp dry-run ok: 0 candidates, 0 would-spawn, 0 deferred"
@@ -127,5 +183,43 @@ Describe 'Dispatch fix round 1' {
         Add-DispatchLedgerEntry -Key 'fresh' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
         Test-DispatchSeen -Key 'fresh' -Root $script:root -WarningVariable w -WarningAction SilentlyContinue | Should -BeTrue
         @($w).Count | Should -Be 1
+    }
+}
+
+Describe 'Dispatch quiet hours' {
+    It 'is active on a weekday between 07:00 and 18:00 Mountain' {
+        $q = Get-DispatchQuietHours -Now ([datetime]'2026-12-01T19:00:00Z')
+        $q.Quiet | Should -BeFalse
+        $q.WakeSeconds | Should -BeNullOrEmpty
+        (Get-DispatchQuietHours -Now ([datetime]'2026-12-07T14:00:00Z')).Quiet | Should -BeFalse
+        (Get-DispatchQuietHours -Now ([datetime]'2026-12-02T00:59:59Z')).Quiet | Should -BeFalse
+    }
+    It 'is quiet on a weekday evening until 07:00 the next morning, waking hourly' {
+        $q = Get-DispatchQuietHours -Now ([datetime]'2026-12-02T02:00:00Z')
+        $q.Quiet | Should -BeTrue
+        $q.EndsUtc | Should -Be ([datetime]'2026-12-02T14:00:00Z').ToUniversalTime()
+        $q.WakeSeconds | Should -Be 3600
+        (Get-DispatchQuietHours -Now ([datetime]'2026-12-02T01:00:00Z')).Quiet | Should -BeTrue
+    }
+    It 'never sleeps past the end of quiet hours' {
+        (Get-DispatchQuietHours -Now ([datetime]'2026-12-01T13:30:00Z')).WakeSeconds | Should -Be 1800
+        (Get-DispatchQuietHours -Now ([datetime]'2026-12-01T13:59:50Z')).WakeSeconds | Should -Be 60
+    }
+    It 'is quiet all weekend, from Friday 18:00 to Monday 07:00' {
+        $friday = Get-DispatchQuietHours -Now ([datetime]'2026-12-05T01:00:00Z')
+        $friday.Quiet | Should -BeTrue
+        $friday.EndsUtc | Should -Be ([datetime]'2026-12-07T14:00:00Z').ToUniversalTime()
+        $saturday = Get-DispatchQuietHours -Now ([datetime]'2026-12-05T19:00:00Z')
+        $saturday.Quiet | Should -BeTrue
+        $saturday.EndsUtc | Should -Be ([datetime]'2026-12-07T14:00:00Z').ToUniversalTime()
+        $saturday.WakeSeconds | Should -Be 3600
+        (Get-DispatchQuietHours -Now ([datetime]'2026-12-06T19:00:00Z')).Quiet | Should -BeTrue
+    }
+    It 'follows daylight time' {
+        $q = Get-DispatchQuietHours -Now ([datetime]'2026-07-01T12:30:00Z')
+        $q.Quiet | Should -BeTrue
+        $q.EndsUtc | Should -Be ([datetime]'2026-07-01T13:00:00Z').ToUniversalTime()
+        $q.WakeSeconds | Should -Be 1800
+        (Get-DispatchQuietHours -Now ([datetime]'2026-07-01T13:00:00Z')).Quiet | Should -BeFalse
     }
 }
