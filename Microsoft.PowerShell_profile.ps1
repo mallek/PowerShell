@@ -55,7 +55,9 @@ if (Get-Module -ListAvailable PSFzf -ErrorAction SilentlyContinue) {
 Import-Module Posh-Git -ErrorAction SilentlyContinue
 
 # Expected modules - warn (don't silently swallow) if one goes missing or fails.
-foreach ($mod in @('PSColor', 'Write-Ascii', 'StreamUtils', 'StringUtils', 'Profile', 'AICommand')) {
+# PSColor dropped 2026-12-08: eza handles listing colors (see ls below), and PSColor
+# wrapped Out-Default for every command. Module stays in Modules/ if ever wanted back.
+foreach ($mod in @('Write-Ascii', 'StreamUtils', 'StringUtils', 'Profile', 'AICommand')) {
     if (-not (Get-Module -ListAvailable -Name $mod)) {
         Write-Warning "Profile module '$mod' not found -- skipping. Restore it or run: Install-Module $mod"
         continue
@@ -84,7 +86,15 @@ if (Get-Command devenv.exe -ErrorAction SilentlyContinue) {
 function which($cmd) { (Get-Command $cmd).Definition }
 
 Remove-Item alias:ls -ErrorAction SilentlyContinue
-function ls { Get-ChildItem -Force @args }
+# eza for display, same aliases as WSL zsh. gci / dir still return objects for pipelines.
+if (Get-Command eza -ErrorAction SilentlyContinue) {
+    function ls   { eza -a --icons --group-directories-first @args }
+    function ll   { eza -l --icons --git --group-directories-first @args }
+    function la   { eza -la --icons --git --group-directories-first @args }
+    function tree { eza --tree --icons @args }
+} else {
+    function ls { Get-ChildItem -Force @args }
+}
 
 # ---------------------------------------------------------------------------
 # Prompt
@@ -143,6 +153,24 @@ function prompt {
     return '>'
 }
 
+# oh-my-posh (Catppuccin Mocha, p10k-style). Replaces the prompt above when installed;
+# the hand-rolled prompt stays as the fallback. Theme lives next to this profile.
+$poshTheme = Join-Path $PSScriptRoot 'mocha.omp.json'
+if ((Get-Command oh-my-posh -ErrorAction SilentlyContinue) -and (Test-Path $poshTheme)) {
+    oh-my-posh init pwsh --config $poshTheme | Invoke-Expression
+    if (Get-Command Enable-PoshTransientPrompt -ErrorAction SilentlyContinue) {
+        Enable-PoshTransientPrompt
+    }
+    # Feeds the history-number segment (the old prompt's "N|" counter). omp's own
+    # Set-PoshContext is a module stub; a global alias is the documented override.
+    function global:Set-PoshHistoryId([bool]$originalStatus) {
+        $h = @(Get-History -Count 1)
+        $env:POSH_HIST_ID = if ($h.Count -gt 0) { $h[-1].Id + 1 } else { 1 }
+    }
+    New-Alias -Name 'Set-PoshContext' -Value 'Set-PoshHistoryId' -Scope Global -Force
+}
+Remove-Variable poshTheme -ErrorAction SilentlyContinue
+
 # ---------------------------------------------------------------------------
 # Helper functions
 # ---------------------------------------------------------------------------
@@ -184,9 +212,9 @@ Set-Alias lzd lazydocker
 # The engine is a Docker container on the WSL daemon and bind-mounts the project
 # dir, so the CLI must run inside WSL with Linux (/mnt/...) paths. This forwards
 # from PowerShell, mapping the current Windows dir to its /mnt path and pinning a
-# clean PATH (nvm node + system bins) so `node` and `docker` both resolve.
+# clean PATH (fnm default node + system bins) so `node` and `docker` both resolve.
 function tapestry {
-    $nodeBin   = '/home/mallek/.nvm/versions/node/v24.16.0/bin'
+    $nodeBin   = '/home/mallek/.local/share/fnm/aliases/default/bin'
     $cleanPath = "${nodeBin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     $p         = $PWD.ProviderPath   # e.g. D:\Skunkworks\legends-forgotten
     $wslCwd    = '/mnt/' + $p.Substring(0,1).ToLower() + ($p.Substring(2) -replace '\\','/')
