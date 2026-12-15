@@ -7,3 +7,6 @@ InstalledScriptInfos/
 *~
 .DS_Store
 Thumbs.db
+
+# Links to the enabled modules in Available/, made per machine
+/Modules/
