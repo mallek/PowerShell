@@ -69,7 +69,12 @@ if (-not $ProfileQuick -and -not (Test-Path -LiteralPath $machineFile)) {
     Write-Host 'No machine role set, so only the shared modules are on. Run: Set-ProfileMachine desktop | work | cabinet' -ForegroundColor Yellow
 }
 
-foreach ($mod in (Get-ProfileModule | Where-Object { $_.Enabled -and $_.Load -eq 'startup' }).Name) {
+try {
+    $startupModules = @((Get-ProfileModule | Where-Object { $_.Enabled -and $_.Load -eq 'startup' }).Name)
+} catch {
+    $startupModules = @()   # modules.json is unreadable; Sync-ProfileModule has just said so
+}
+foreach ($mod in $startupModules) {
     if ($ProfileQuick -and $mod -eq 'PSFzf') {
         continue
     }
@@ -257,4 +262,4 @@ if (Test-Path -LiteralPath $localProfile) {
 # ---------------------------------------------------------------------------
 Remove-Variable vsPath -ErrorAction SilentlyContinue
 Remove-Variable ProfileQuick -ErrorAction SilentlyContinue
-Remove-Variable machineFile, localProfile, mod, modPath -ErrorAction SilentlyContinue
+Remove-Variable machineFile, localProfile, startupModules, mod, modPath -ErrorAction SilentlyContinue

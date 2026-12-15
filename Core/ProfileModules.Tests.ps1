@@ -120,6 +120,17 @@ Describe 'Profile modules' {
             $w.Count | Should -Be 1
             "$w" | Should -Match 'Nope'
         }
+        It 'touches no links and warns once when modules.json is <Name>' -ForEach @(
+            @{ Name = 'malformed'; Text = "<<<<<<< HEAD`n{ }" }
+            @{ Name = 'empty'; Text = '' }
+        ) {
+            Set-ProfileMachine -Role desktop -RepoRoot $repo
+            Set-Content "$repo\modules.json" $Text
+            Sync-ProfileModule -RepoRoot $repo -WarningVariable w -WarningAction SilentlyContinue
+            $w.Count | Should -Be 1
+            "$w" | Should -Match 'modules.json'
+            (Get-ChildItem "$repo\Modules").Name | Should -Be @('A', 'B')
+        }
         It 'warns about an unknown role' {
             New-Item -ItemType Directory "$repo\cfg" | Out-Null
             '{"role":"dekstop"}' | Set-Content $env:PWSH_MACHINE_FILE
@@ -139,6 +150,31 @@ Describe 'Profile modules' {
             $w.Count | Should -Be 1
             Disable-ProfileModule B -RepoRoot $repo
             Test-Path "$repo\Modules\B\mine.txt" | Should -BeTrue
+        }
+        It 'says a folder with no module in it is a leftover to delete' {
+            New-Item "$repo\Modules\B\1.0\B.dll" -Force | Out-Null
+            Set-ProfileMachine -Role desktop -RepoRoot $repo -WarningVariable w -WarningAction SilentlyContinue
+            "$w" | Should -Match 'leftover'
+            "$w" | Should -Not -Match 'in place of'
+            Test-Path "$repo\Modules\B\1.0\B.dll" | Should -BeTrue
+        }
+        It 'uses a real folder that holds a loadable module, including in a version folder' {
+            New-Item "$repo\Modules\B\1.0\B.psd1" -Force | Out-Null
+            Set-ProfileMachine -Role desktop -RepoRoot $repo -WarningVariable w -WarningAction SilentlyContinue
+            "$w" | Should -Match 'in place of'
+        }
+        It 'replaces an empty leftover folder with the link' {
+            New-Item -ItemType Directory "$repo\Modules\B\1.0" -Force | Out-Null
+            Set-ProfileMachine -Role desktop -RepoRoot $repo -WarningVariable w
+            Get-Linked | Should -Be @('A', 'B')
+            $w.Count | Should -Be 0
+        }
+        It 'removes every link it made with -Unlink, and nothing else' {
+            Set-ProfileMachine -Role desktop -RepoRoot $repo
+            New-Item "$repo\Modules\Other\mine.txt" -Force | Out-Null
+            Sync-ProfileModule -RepoRoot $repo -Unlink
+            (Get-ChildItem "$repo\Modules").Name | Should -Be @('Other')
+            Test-Path "$repo\Available\B\B.psm1" | Should -BeTrue
         }
         It 'leaves a junction it did not make alone' {
             New-Item -ItemType Directory "$repo\elsewhere\B" -Force | Out-Null

@@ -12,6 +12,9 @@
 # its header decide model, effort, work dir, window, and permissions.
 $script:AssistantRoot = Get-MachineSetting -Module Spawn -Name assistantRoot -Default (Join-Path $HOME 'rocky')
 $script:TrustedRoots = @(Get-MachineSetting -Module Spawn -Name trustedRoots -Default @($script:AssistantRoot, 'D:\Skunkworks'))
+# Whether a kickoff's header may add --dangerously-skip-permissions by itself. Off
+# unless the machine opts in; -SkipPermissions on one launch works either way.
+$script:HeaderSkipPermissions = [bool](Get-MachineSetting -Module Spawn -Name headerSkipPermissions -Default $false)
 $script:AutoSpawnPhases = @('brainstorm', 'plan', 'implement')
 $script:HighEffortPhases = @('brainstorm', 'plan')
 
@@ -154,7 +157,7 @@ function Get-AgentKickoff {
                 Model = $model
                 Effort = $effort
                 Attended = $attended
-                SkipPermissions = -not $attended
+                SkipPermissions = $script:HeaderSkipPermissions -and -not $attended
                 WorkDir = $workDir
                 Window = $window
                 Phase = $phase
@@ -301,8 +304,9 @@ function Start-AgentSession {
         invisible. psmux turns teams on in every pane, which is why the off case has
         to be explicit.
     .PARAMETER SkipPermissions
-        Add --dangerously-skip-permissions. Default: the launch policy (unattended
-        spawns and forward authoring phases). -SkipPermissions:$false forces it off.
+        Add --dangerously-skip-permissions. Default: on for unattended
+        spawns and forward authoring phases if this machine's headerSkipPermissions
+        setting allows it, else off. -SkipPermissions:$false forces it off.
     .PARAMETER Settings
         Path to a Claude Code settings file, passed through as --settings. Must exist.
     .PARAMETER NoRemoteControl

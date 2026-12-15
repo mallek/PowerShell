@@ -10,7 +10,17 @@ $script:Roles = @('desktop', 'work', 'cabinet')
 
 function Read-ModuleCatalog {
     param([string]$RepoRoot)
-    return (Get-Content -LiteralPath (Join-Path $RepoRoot 'modules.json') -Raw | ConvertFrom-Json -AsHashtable)
+
+    $path = Join-Path $RepoRoot 'modules.json'
+    try {
+        $catalog = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+    } catch {
+        throw "Could not read the module catalog ${path}: $($_.Exception.Message)"
+    }
+    if ($catalog -isnot [System.Collections.IDictionary] -or $catalog.Count -eq 0) {
+        throw "Could not read the module catalog ${path}: expected a JSON object with a module in it"
+    }
+    return $catalog
 }
 
 function Resolve-ModuleName {
@@ -47,6 +57,21 @@ function Test-ModuleLink {
 
     $target = [System.IO.DirectoryInfo]::new((Join-Path $RepoRoot "Modules\$Name")).LinkTarget
     return ($target -and $target.TrimEnd('\') -ieq (Join-Path $RepoRoot "Available\$Name"))
+}
+
+function Test-LoadableModule {
+    # A module file named after the folder, at the top or one version folder down.
+    param([string]$Path)
+
+    $name = Split-Path -Leaf $Path
+    foreach ($dir in @($Path) + [System.IO.Directory]::GetDirectories($Path)) {
+        foreach ($ext in @('psd1', 'psm1')) {
+            if (Test-Path -LiteralPath (Join-Path $dir "$name.$ext") -PathType Leaf) {
+                return $true
+            }
+        }
+    }
+    return $false
 }
 
 function Update-MachineFile {
@@ -113,12 +138,29 @@ function Sync-ProfileModule {
     .SYNOPSIS
         Make the junctions in Modules\ match what this machine has enabled.
         Silent when nothing needs to change. Only ever touches its own junctions.
+    .PARAMETER Unlink
+        Remove all of them instead. Needed before checking out a commit from before
+        the catalog, where git has to create real folders in Modules\.
     #>
     [CmdletBinding()]
-    param([string]$RepoRoot = $script:DefaultRepoRoot)
+    param(
+        [switch]$Unlink,
+        [string]$RepoRoot = $script:DefaultRepoRoot
+    )
 
-    $catalog = Read-ModuleCatalog $RepoRoot
-    $config = Get-MachineConfig
+    $catalog = @{}
+    $config = @{ role = $null; enable = @(); disable = @() }
+    if (-not $Unlink) {
+        try {
+            $catalog = Read-ModuleCatalog $RepoRoot
+        } catch {
+            # Without a catalog nothing looks wanted; unlinking on that would turn
+            # every module off because of one bad merge.
+            Write-Warning "$($_.Exception.Message). Modules are left as they were."
+            return
+        }
+        $config = Get-MachineConfig
+    }
     $modules = Join-Path $RepoRoot 'Modules'
     $available = Join-Path $RepoRoot 'Available'
 
@@ -146,8 +188,16 @@ function Sync-ProfileModule {
             # Not recursive: this removes the junction and never what it points at.
             [System.IO.Directory]::Delete($entry.FullName, $false)
         } elseif ($wanted -contains $entry.Name) {
+            if (-not $entry.LinkTarget -and [System.IO.Directory]::GetFiles($entry.FullName, '*', 'AllDirectories').Count -eq 0) {
+                Remove-Item -LiteralPath $entry.FullName -Recurse
+                continue
+            }
             $taken += $entry.Name
-            Write-Warning "$($entry.FullName) is not a link into Available, so it is left alone and used in place of the catalog's copy."
+            if ((Test-Path -LiteralPath $entry.FullName) -and (Test-LoadableModule $entry.FullName)) {
+                Write-Warning "$($entry.FullName) is not a link into Available, so it is left alone and used in place of the catalog's copy."
+            } else {
+                Write-Warning "$($entry.FullName) is a leftover with no module in it, and it blocks the catalog's copy. Save anything you need from it, delete it, then run Sync-ProfileModule."
+            }
         }
     }
 

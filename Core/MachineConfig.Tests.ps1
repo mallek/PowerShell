@@ -80,6 +80,7 @@ Import-Module (Join-Path $modules 'Spawn\Spawn.psd1'), (Join-Path $modules 'Disp
 @{
     assistant = & (Get-Module Spawn) { $script:AssistantRoot }
     trusted = @(& (Get-Module Spawn) { $script:TrustedRoots })
+    skip = & (Get-Module Spawn) { $script:HeaderSkipPermissions }
     dispatch = & (Get-Module Dispatch) { $script:DefaultRoot }
 } | ConvertTo-Json
 '@
@@ -94,14 +95,16 @@ Import-Module (Join-Path $modules 'Spawn\Spawn.psd1'), (Join-Path $modules 'Disp
         $rocky = Join-Path $HOME 'rocky'
         $p.assistant | Should -Be $rocky
         $p.trusted | Should -Be @($rocky, 'D:\Skunkworks')
+        $p.skip | Should -BeFalse
         $p.dispatch | Should -Be (Join-Path $HOME 'marvin\state\dispatcher')
     }
     It 'uses the configured paths' {
-        '{"settings":{"Spawn":{"assistantRoot":"X:\\bot","trustedRoots":["X:\\code"]},"Dispatch":{"root":"X:\\d"}}}' |
+        '{"settings":{"Spawn":{"assistantRoot":"X:\\bot","trustedRoots":["X:\\code"],"headerSkipPermissions":true},"Dispatch":{"root":"X:\\d"}}}' |
             Set-Content $env:PWSH_MACHINE_FILE
         $p = Get-Probe
         $p.assistant | Should -Be 'X:\bot'
         $p.trusted | Should -Be @('X:\code')
+        $p.skip | Should -BeTrue
         $p.dispatch | Should -Be 'X:\d'
     }
 }

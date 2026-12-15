@@ -450,6 +450,7 @@ Describe 'Get-AgentKickoff and header-driven launches' {
             param($Root, $Skunk)
             $script:AssistantRoot = $Root
             $script:TrustedRoots = @($Root, $Skunk)
+            $script:HeaderSkipPermissions = $true
         }
 
         function New-Kickoff([string]$Dir, [string]$Name, [string[]]$Body) {
@@ -464,6 +465,7 @@ Describe 'Get-AgentKickoff and header-driven launches' {
             param($Root, $Trusted)
             $script:AssistantRoot = $Root
             $script:TrustedRoots = $Trusted
+            $script:HeaderSkipPermissions = $false
         }
     }
 
@@ -554,6 +556,18 @@ Describe 'Get-AgentKickoff and header-driven launches' {
         $out | Should -Match 'claude --model sonnet'
         $out | Should -Match '--dangerously-skip-permissions'
         $out | Should -Not -Match '--effort'
+    }
+
+    It 'never adds skip-permissions from a header unless this machine allows it' {
+        InModuleScope Spawn { $script:HeaderSkipPermissions = $false }
+        try {
+            $f = New-Kickoff $script:handoffs 'gate--plan' @('# x', '- **Target model:** sonnet')
+            (Get-AgentKickoff -Path $f).SkipPermissions | Should -BeFalse
+            Start-AgentSession $f -DryRun | Should -Not -Match '--dangerously-skip-permissions'
+            Start-AgentSession $f -SkipPermissions -DryRun | Should -Match '--dangerously-skip-permissions'
+        } finally {
+            InModuleScope Spawn { $script:HeaderSkipPermissions = $true }
+        }
     }
 
     It 'lets explicit parameters override the header' {

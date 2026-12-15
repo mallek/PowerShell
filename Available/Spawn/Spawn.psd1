@@ -18,6 +18,7 @@
 Version 1.8.0
 - One Spawn again: the desktop and work lines both grew a 1.4.0 and are merged here. The kickoff header drives every launch, on both the psmux and wt backends.
 - Start-AgentSession refuses a work dir Claude Code does not trust yet, on every machine.
+- Per-machine settings in machine.json: assistantRoot, trustedRoots, and headerSkipPermissions. A kickoff header adds --dangerously-skip-permissions only where headerSkipPermissions is true; the default is false.
 
 Version 1.6.0
 - Pane mode: -Pane [-PaneTarget marvin] (psmux backend only; throws '-Pane requires -Backend psmux' otherwise, including when auto resolves to wt). Runs split-window -h -d -l 40% -P -F '#{pane_id}' -t <session>:<PaneTarget> instead of new-window, titles the new pane with select-pane -t <id> -T <name>, then re-selects the previously active pane because select-pane -T moves focus. Refuses when the target window already has a pane with that title. -DryRun shows the split-window command followed by '; psmux ... select-pane -t <new-pane-id> -T <name>'. '.{last}' is not used: in psmux 3.3.8 it resolves to the original pane, not the new one.

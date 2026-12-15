@@ -70,6 +70,20 @@ Describe 'Profile' {
         $r.Out | Should -Match 'mods=.*\bWrite-Ascii\b'
         ([regex]::Matches($r.Out, 'Ignoring machine config')).Count | Should -Be 1
     }
+    It 'still opens, with one warning, when modules.json is malformed' {
+        '{"role":"cabinet"}' | Set-Content $env:PWSH_MACHINE_FILE
+        $file = Join-Path $script:copy 'modules.json'
+        $good = Get-Content -LiteralPath $file -Raw
+        try {
+            Set-Content -LiteralPath $file '<<<<<<< HEAD'
+            $r = Invoke-Profile "'end-reached'"
+        } finally {
+            Set-Content -LiteralPath $file $good -NoNewline
+        }
+        $r.Err | Should -BeNullOrEmpty
+        $r.Out | Should -Match 'end-reached'
+        ([regex]::Matches($r.Out, 'WARNING')).Count | Should -Be 1
+    }
     It 'runs profile.local.ps1 from beside the machine file' {
         '{"role":"cabinet"}' | Set-Content $env:PWSH_MACHINE_FILE
         Set-Content (Join-Path $script:machineDir 'profile.local.ps1') 'function Get-LocalThing { "local-ok" }'

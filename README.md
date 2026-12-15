@@ -16,7 +16,25 @@ pwsh -NoProfile -File $HOME\Documents\PowerShell\Setup.ps1 -Role desktop
 Roles are `desktop`, `work` and `cabinet`. Open a new PowerShell 7 session and the
 profile loads automatically.
 
-When pulling, close other PowerShell 7 windows first: an open one can hold a module's DLL.
+### Moving a checkout from before the catalog
+
+Do not `git pull` it. A DLL in use stops git from clearing the old folders, and git still
+reports success. This script handles that, tags the old commit `pre-catalog`, and runs Setup:
+
+```powershell
+cd (Split-Path $PROFILE)
+git fetch
+git show origin/master:Move-ToCatalog.ps1 | Set-Content $env:TEMP\Move-ToCatalog.ps1
+pwsh -NoProfile -File $env:TEMP\Move-ToCatalog.ps1 -Role work
+```
+
+To go back, or to check out any older commit, remove the links first. Git cannot replace
+them itself and leaves the checkout half moved:
+
+```powershell
+pwsh -NoProfile -File .\Setup.ps1 -Unlink
+git reset --hard pre-catalog
+```
 
 ## Prerequisites
 
@@ -65,7 +83,7 @@ three keys. `settings` holds paths that differ between machines:
   "enable": ["PSColor"],
   "disable": [],
   "settings": {
-    "Spawn": { "assistantRoot": "C:\\Users\\me\\assistant", "trustedRoots": ["D:\\code"] },
+    "Spawn": { "assistantRoot": "C:\\Users\\me\\assistant", "trustedRoots": ["D:\\code"], "headerSkipPermissions": false },
     "Dispatch": { "root": "C:\\Users\\me\\marvin\\state\\dispatcher" }
   }
 }
@@ -73,7 +91,9 @@ three keys. `settings` holds paths that differ between machines:
 
 `assistantRoot` defaults to `~\rocky`, `trustedRoots` to that plus `D:\Skunkworks`, and
 Dispatch's `root` to `~\marvin\state\dispatcher`. Setting `trustedRoots` replaces the
-whole list.
+whole list. `headerSkipPermissions` lets a kickoff's header launch a session with
+`--dangerously-skip-permissions`; it is off unless set to `true`. Setting names are case
+sensitive.
 
 Anything else for one machine goes in `profile.local.ps1` beside that file. The profile
 runs it last.
