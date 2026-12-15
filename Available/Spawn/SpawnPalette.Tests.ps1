@@ -1,6 +1,12 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot 'Spawn.psd1') -Force
     $script:savedRoot = InModuleScope Spawn { $script:AssistantRoot }
+    # The machine running the tests may have preferPsmux on. Every test starts with it off.
+    $script:savedPreferPsmux = InModuleScope Spawn { $script:PreferPsmux }
+    function Set-PreferPsmux([bool]$On) {
+        InModuleScope Spawn -Parameters @{ On = $On } { $script:PreferPsmux = $On }
+    }
+    Set-PreferPsmux $false
 
     function Set-Root([string]$Path) {
         InModuleScope Spawn -Parameters @{ Path = $Path } { $script:AssistantRoot = $Path }
@@ -19,6 +25,7 @@ BeforeAll {
 }
 AfterAll {
     Set-Root $script:savedRoot
+    Set-PreferPsmux $script:savedPreferPsmux
 }
 
 Describe 'Get-AgentKickoffPalette' {
@@ -57,6 +64,18 @@ Describe 'Get-AgentKickoffPalette' {
         $call = $ast.EndBlock.Statements[0].PipelineElements[0]
         $call.CommandElements.Count | Should -Be 3
         $call.CommandElements[2].Value | Should -Be $path
+    }
+    It 'names the wt window in the details, and the psmux session when preferPsmux is on' {
+        New-Kickoff 'spawns' 'where' '# Where' | Out-Null
+        (Get-Palette).items[0].details | Should -Match '\*\*Window:\*\* agent-relay'
+        Set-PreferPsmux $true
+        try {
+            $details = (Get-Palette).items[0].details
+        } finally {
+            Set-PreferPsmux $false
+        }
+        $details | Should -Match '\*\*Window:\*\* psmux session marvin while it runs, else agent-relay'
+        (Get-Palette).items[0].run | Should -Not -Match 'Backend'
     }
     It 'watches the kickoff folders that exist' {
         New-Kickoff 'spawns' 'x' '# X' | Out-Null

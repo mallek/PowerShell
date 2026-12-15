@@ -14,6 +14,9 @@
 # and nothing here can start one with permission checks off.
 $script:AssistantRoot = Get-MachineSetting -Module Spawn -Name assistantRoot -Default (Join-Path $HOME 'rocky')
 $script:TrustedRoots = @(Get-MachineSetting -Module Spawn -Name trustedRoots -Default @($script:AssistantRoot, 'D:\Skunkworks'))
+# A machine where MARVIN lives in psmux turns this on, so a spawn started outside psmux
+# (the Command Palette, a plain tab) still opens as a window of that session.
+$script:PreferPsmux = (Get-MachineSetting -Module Spawn -Name preferPsmux -Default $false) -eq $true
 $script:AutoSpawnPhases = @('brainstorm', 'plan', 'implement')
 $script:HighEffortPhases = @('brainstorm', 'plan')
 
@@ -224,7 +227,7 @@ function Get-AgentKickoffPalette {
                 "- **Effort:** $(if ($kickoff.Effort) { $kickoff.Effort } else { 'CLI default' })"
                 "- **Mode:** $(if ($kickoff.Attended) { 'attended' } else { 'unattended (auto mode)' })"
                 "- **WorkDir:** ``$($kickoff.WorkDir)``"
-                "- **Window:** $($kickoff.Window)"
+                "- **Window:** $(if ($script:PreferPsmux) { "psmux session $script:PsmuxSession while it runs, else $($kickoff.Window)" } else { $kickoff.Window })"
                 if ($kickoff.Phase) {
                     "- **Phase:** $($kickoff.Phase)"
                 }
@@ -358,8 +361,11 @@ function Start-AgentSession {
           The window survives the terminal closing, and agent teams inside it get
           real split panes.
         - wt: a new tab in the named Windows Terminal window, as before.
-        'auto' picks psmux only when this process is itself running inside psmux AND
-        MARVIN's namespaced session exists; otherwise wt.
+        'auto' picks psmux when MARVIN's namespaced session exists AND either this
+        process is itself running inside psmux or the machine setting preferPsmux is
+        on; otherwise wt. With preferPsmux on, a launch from outside psmux (the Command
+        Palette, a plain tab) joins the session while it runs and opens a tab when it
+        does not.
 
         Only HandoffFile is required. Every launch setting defaults to what the
         kickoff's header implies (see Get-AgentKickoff); pass a parameter only to
@@ -382,7 +388,8 @@ function Start-AgentSession {
         Named Windows Terminal window (wt backend). Default: the slug for a handoff, agent-relay
         for a spawn.
     .PARAMETER Backend
-        auto (default), psmux, or wt.
+        auto (default), psmux, or wt. psmux and wt are exact; only auto reads the
+        preferPsmux machine setting.
     .PARAMETER Namespace
         psmux server namespace (psmux backend). Defaults to marvin.
     .PARAMETER Session
@@ -481,7 +488,7 @@ function Start-AgentSession {
     $safeName = $Title -replace '[^A-Za-z0-9._-]', '-'
 
     if ($Backend -eq 'auto') {
-        if ($env:TMUX -and (Test-PsmuxSession -Namespace $Namespace -Session $Session)) {
+        if (($env:TMUX -or $script:PreferPsmux) -and (Test-PsmuxSession -Namespace $Namespace -Session $Session)) {
             $Backend = 'psmux'
         } else {
             $Backend = 'wt'

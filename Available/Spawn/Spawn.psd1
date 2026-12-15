@@ -1,6 +1,6 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.10.0'
+    ModuleVersion = '1.11.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -15,6 +15,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff', 'psmux')
             ReleaseNotes = @'
+Version 1.11.0
+- Machine setting preferPsmux (off by default). With it on, -Backend auto picks psmux whenever MARVIN's session is running, also for a launch from outside psmux: the Command Palette, or spawn typed in a plain tab. When the session is not running it opens a Windows Terminal tab as before. -Backend psmux and -Backend wt are unchanged.
+- The palette list's Window line says where the session will open when preferPsmux is on.
+
 Version 1.10.0
 - Get-AgentKickoffPalette: every kickoff and handoff as a Command Palette list. The Rocky and Marvin modules' palette.json files use it.
 - Kickoff and settings paths are quoted properly: a file name with an apostrophe used to open a tab with a parse error, and one with a ; could run code.

@@ -7,8 +7,15 @@ BeforeAll {
     if ($script:stubbedPsmux) {
         function global:psmux { throw 'psmux stub: mock this in the test' }
     }
+    # The machine running the tests may have preferPsmux on. Every test starts with it off.
+    $script:savedPreferPsmux = InModuleScope Spawn { $script:PreferPsmux }
+    function Set-PreferPsmux([bool]$On) {
+        InModuleScope Spawn -Parameters @{ On = $On } { $script:PreferPsmux = $On }
+    }
+    Set-PreferPsmux $false
 }
 AfterAll {
+    Set-PreferPsmux $script:savedPreferPsmux
     if ($script:stubbedPsmux) {
         Remove-Item function:global:psmux -ErrorAction SilentlyContinue
     }
@@ -254,6 +261,39 @@ Describe 'Start-AgentSession psmux backend' {
         { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux } | Should -Throw '*mstart -Psmux*'
     }
 
+    Context 'with preferPsmux on' {
+        BeforeEach {
+            Set-PreferPsmux $true
+        }
+        AfterEach {
+            Set-PreferPsmux $false
+        }
+
+        It 'auto selects psmux from outside psmux when the marvin session exists' {
+            Mock -ModuleName Spawn Test-PsmuxSession { $true }
+            $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+            $out | Should -Match '^psmux -L marvin new-window -d -t marvin: -n topic--plan '
+        }
+
+        It 'auto opens a wt tab from outside psmux when the marvin session is missing' {
+            Mock -ModuleName Spawn Test-PsmuxSession { $false }
+            $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+            $out | Should -Match '^wt\.exe '
+        }
+
+        It 'runs a team in tmux mode when auto lands on psmux' {
+            Mock -ModuleName Spawn Test-PsmuxSession { $true }
+            $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Team -DryRun
+            $out | Should -Match '--teammate-mode tmux'
+        }
+
+        It 'leaves an explicit -Backend wt alone' {
+            Mock -ModuleName Spawn Test-PsmuxSession { $true }
+            $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend wt -DryRun
+            $out | Should -Match '^wt\.exe '
+        }
+    }
+
     It 'refuses to launch over an existing window of the same name' {
         Mock -ModuleName Spawn Test-PsmuxSession { $true }
         Mock -ModuleName Spawn Get-PsmuxWindowList { @([pscustomobject]@{ Name = 'topic--plan' }) }
@@ -265,6 +305,42 @@ Describe 'Start-AgentSession psmux backend' {
         $out | Should -Match '^psmux -L marvin new-window -d -t marvin: -n topic--plan -c '
         $out | Should -Not -Match 'split-window'
         $out | Should -Not -Match 'select-pane'
+    }
+}
+
+Describe 'preferPsmux machine setting' {
+    BeforeAll {
+        $script:savedMachineFile = $env:PWSH_MACHINE_FILE
+        $script:probe = Join-Path $TestDrive 'probe.ps1'
+        Set-Content -LiteralPath $script:probe -Value @'
+param($Manifest)
+Import-Module $Manifest
+& (Get-Module Spawn) { "$script:PreferPsmux" }
+'@
+        # A child pwsh: the setting is read when the module loads.
+        function Get-Probe([string]$Json) {
+            $env:PWSH_MACHINE_FILE = Join-Path $TestDrive "machine-$([guid]::NewGuid()).json"
+            if ($Json) {
+                Set-Content -LiteralPath $env:PWSH_MACHINE_FILE -Value $Json
+            }
+            return (pwsh -NoProfile -File $script:probe (Join-Path $PSScriptRoot 'Spawn.psd1') 3>$null)
+        }
+    }
+    AfterAll {
+        $env:PWSH_MACHINE_FILE = $script:savedMachineFile
+    }
+
+    It 'is off without a machine file' {
+        Get-Probe | Should -Be 'False'
+    }
+
+    It 'is <Expected> for <Json>' -TestCases @(
+        @{ Json = '{"settings":{"Spawn":{"preferPsmux":true}}}'; Expected = 'True' }
+        @{ Json = '{"settings":{"Spawn":{"preferPsmux":false}}}'; Expected = 'False' }
+        @{ Json = '{"settings":{"Spawn":{"preferPsmux":"false"}}}'; Expected = 'False' }
+        @{ Json = '{"settings":{"Spawn":{"assistantRoot":"C:\\x"}}}'; Expected = 'False' }
+    ) {
+        Get-Probe $Json | Should -Be $Expected
     }
 }
 

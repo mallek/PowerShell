@@ -130,6 +130,11 @@ whole list. NightlyClose has no defaults: without `gitHubOwner` it does not read
 requests, and without `jiraSite` (or `ATLASSIAN_SITE` in the assistant's `.env`) it does
 not read Jira. Setting names are case sensitive.
 
+`Spawn.preferPsmux` (`true` or `false`, off by default) is for a machine where MARVIN runs
+in psmux. With it on, a session started from outside psmux, such as from the Command Palette
+or a plain tab, opens as a window of that psmux session while it is running, and as a
+Windows Terminal tab when it is not.
+
 `Zones.monitor` is FancyZones' name for the monitor Zones: Layout switches. Until it is set,
 that page lists the names to choose from.
 
