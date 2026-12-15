@@ -212,4 +212,4 @@ function Set-ProfileMachine {
     Sync-ProfileModule -RepoRoot $RepoRoot
 }
 
-Export-ModuleMember -Function Get-ProfileModule, Sync-ProfileModule, Enable-ProfileModule, Disable-ProfileModule, Set-ProfileMachine
+Export-ModuleMember -Function Get-ProfileModule, Sync-ProfileModule, Enable-ProfileModule, Disable-ProfileModule, Set-ProfileMachine, Get-MachineFilePath
