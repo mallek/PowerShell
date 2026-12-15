@@ -167,6 +167,104 @@ function Get-AgentKickoff {
     }
 }
 
+function ConvertTo-QuotedLiteral {
+    # A single-quoted PowerShell literal. Not just ': PowerShell also accepts curly
+    # quotes as string delimiters, and a file name can contain one.
+    param([string]$Text)
+    return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'"
+}
+
+function Format-KickoffAge {
+    param([datetime]$Modified)
+
+    $age = (Get-Date) - $Modified
+    if ($age.TotalHours -lt 1) {
+        return "$([Math]::Max(0, [int][Math]::Floor($age.TotalMinutes)))m ago"
+    }
+    if ($age.TotalDays -lt 1) {
+        return "$([int][Math]::Floor($age.TotalHours))h ago"
+    }
+    if ($age.TotalDays -lt 14) {
+        return "$([int][Math]::Floor($age.TotalDays))d ago"
+    }
+    return $Modified.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
+}
+
+function Get-AgentKickoffPalette {
+    <#
+    .SYNOPSIS
+        Every kickoff and handoff as a Command Palette list (JSON).
+    .DESCRIPTION
+        The list command behind Rocky: Spawn and Marvin: Spawn. README, "Command Palette
+        commands", has the shape. Enter on an item runs Start-AgentSession with only the
+        file, so the launch policy stays in this module.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $folders = @('handoffs', 'spawns' | ForEach-Object { Join-Path $script:AssistantRoot "state\$_" })
+    $kickoffs = @(Get-AgentKickoff | ForEach-Object {
+            $_ | Add-Member -PassThru -NotePropertyName Modified -NotePropertyValue ([System.IO.File]::GetLastWriteTime($_.Path))
+        } | Sort-Object @{ Expression = { $_.Kind -ne 'Handoff' } }, @{ Expression = 'Modified'; Descending = $true })
+
+    $items = @(foreach ($kickoff in $kickoffs) {
+            $handoff = $kickoff.Kind -eq 'Handoff'
+            $path = ConvertTo-QuotedLiteral $kickoff.Path
+            $run = "Start-AgentSession -HandoffFile $path"
+            $tags = @(@{ text = $kickoff.Model })
+            if ($kickoff.Effort) {
+                $tags += @{ text = $kickoff.Effort }
+            }
+            if (-not $kickoff.Attended) {
+                $tags += @{ text = 'unattended'; color = '#E08A2E' }
+            }
+
+            $details = @(
+                "- **Model:** $($kickoff.Model)"
+                "- **Effort:** $(if ($kickoff.Effort) { $kickoff.Effort } else { 'CLI default' })"
+                "- **Mode:** $(if ($kickoff.Attended) { 'attended' } else { 'unattended (auto mode)' })"
+                "- **WorkDir:** ``$($kickoff.WorkDir)``"
+                "- **Window:** $($kickoff.Window)"
+                if ($kickoff.Phase) {
+                    "- **Phase:** $($kickoff.Phase)"
+                }
+                "- **File:** ``$($kickoff.Path)``"
+                ''
+                'Enter runs the line below. The Spawn module reads the header and applies the launch policy, so the values above are its answer.'
+                ''
+                '```'
+                $run
+                '```'
+            )
+            @{
+                title = $kickoff.Title
+                subtitle = "$($kickoff.Slug), $(Format-KickoffAge $kickoff.Modified)"
+                section = if ($handoff) { 'Handoffs' } else { 'Spawns' }
+                icon = if ($handoff) { 'E8AB' } else { 'E768' }
+                tags = $tags
+                details = $details -join "`n"
+                run = $run
+                toast = "Spawned $($kickoff.Slug) ($($kickoff.Model))"
+                more = @(
+                    # Start-Process, so the editor does not hold on to our output pipe.
+                    @{ title = 'Open in VS Code'; icon = 'E70F'; run = "Start-Process code -WindowStyle Hidden -ArgumentList $(ConvertTo-QuotedLiteral ('"' + $kickoff.Path + '"'))" }
+                    @{ title = 'Copy path'; copy = $kickoff.Path }
+                    @{ title = 'Copy launch command'; copy = $run }
+                )
+            }
+        })
+    if (-not $items) {
+        $items = @(@{ title = 'No kickoff or handoff files'; subtitle = Join-Path $script:AssistantRoot 'state' })
+    }
+
+    $handoffCount = @($kickoffs | Where-Object Kind -eq 'Handoff').Count
+    @{
+        subtitle = "$($kickoffs.Count - $handoffCount) spawns, $handoffCount handoffs"
+        watch = @($folders | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+        items = $items
+    } | ConvertTo-Json -Depth 6 -Compress
+}
+
 # psmux namespace and session that MARVIN and its spawned windows share. Must match
 # the Marvin module's Start-MarvinSession -Psmux, or spawns land in a server nobody
 # is attached to.
@@ -757,4 +855,4 @@ function Select-PaneContent {
 }
 
 Set-Alias -Name spawn -Value Start-AgentSession
-Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentKickoff', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText') -Alias 'spawn'
+Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentKickoff', 'Get-AgentKickoffPalette', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText') -Alias 'spawn'

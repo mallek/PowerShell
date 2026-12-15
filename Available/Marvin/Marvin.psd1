@@ -1,7 +1,7 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.5.1'
-    RequiredModules = @(@{ModuleName='Spawn'; ModuleVersion='1.8.0'})
+    ModuleVersion = '1.6.0'
+    RequiredModules = @(@{ModuleName='Spawn'; ModuleVersion='1.10.0'})
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -16,6 +16,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.6.0
+- palette.json: Marvin: Open (mstart -Psmux) and Marvin: Spawn in the Command Palette.
+- Requires Spawn 1.10.0.
+
 Version 1.5.1
 - Start-Dispatcher no longer passes -SkipPermissions. The dispatcher launches in auto permission mode (Spawn 1.8.0's default) with the same draft-only settings file.
 - Requires Spawn 1.8.0.

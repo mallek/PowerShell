@@ -1,5 +1,6 @@
 {
     "AICommand": { "roles": ["*"], "load": "startup" },
+    "AudioMode": { "roles": ["desktop"], "load": "ondemand" },
     "DeepClaude": { "roles": ["desktop", "work"], "load": "ondemand" },
     "Dispatch": { "roles": ["work"], "load": "ondemand" },
     "ElasticsearchEncode": { "roles": ["work"], "load": "ondemand" },
@@ -15,5 +16,7 @@
     "Spawn": { "roles": ["desktop", "work"], "load": "ondemand" },
     "StreamUtils": { "roles": ["*"], "load": "startup" },
     "StringUtils": { "roles": ["*"], "load": "startup" },
-    "Write-Ascii": { "roles": ["*"], "load": "startup" }
+    "WindowTools": { "roles": ["desktop", "work"], "load": "ondemand" },
+    "Write-Ascii": { "roles": ["*"], "load": "startup" },
+    "Zones": { "roles": ["desktop"], "load": "ondemand" }
 }

@@ -1,0 +1,6 @@
+{
+  "commands": [
+    { "id": "bench.window.rescue", "title": "Window: Rescue", "subtitle": "Bring stranded windows and the mouse back to the main monitor", "icon": "E7F4", "native": "window.rescue" },
+    { "id": "bench.window.pull", "title": "Window: Pull", "subtitle": "Pick one window, or the mouse, to move to the main monitor", "icon": "E8A7", "native": "window.pull" }
+  ]
+}

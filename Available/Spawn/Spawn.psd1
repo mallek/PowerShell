@@ -1,13 +1,13 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.9.0'
+    ModuleVersion = '1.10.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
     Description = 'Spawn - launches a fresh agent CLI session in a new psmux window or Windows Terminal tab, pointed at a self-contained handoff/kickoff file.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('Start-AgentSession', 'Get-AgentKickoff', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText')
+    FunctionsToExport = @('Start-AgentSession', 'Get-AgentKickoff', 'Get-AgentKickoffPalette', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText')
     CmdletsToExport = @()
     VariablesToExport = @()
     AliasesToExport = @('spawn')
@@ -15,6 +15,9 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff', 'psmux')
             ReleaseNotes = @'
+Version 1.10.0
+- Get-AgentKickoffPalette: every kickoff and handoff as a Command Palette list. The Rocky and Marvin modules' palette.json files use it.
+
 Version 1.9.0
 - One Spawn again, second time: the desktop and work lines both shipped a 1.8.0 and are merged here. The same behavior on every machine.
 - No launch can turn permission checks off. Every session gets --permission-mode (auto by default), whether it is started by a parameter or by a kickoff header. The headerSkipPermissions machine setting is gone and is ignored if still present; Get-AgentKickoff no longer returns SkipPermissions (use Attended).

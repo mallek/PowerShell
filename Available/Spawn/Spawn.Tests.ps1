@@ -597,7 +597,7 @@ Describe 'Get-AgentKickoff and header-driven launches' {
 Describe 'Spawn module surface' {
     It 'exports both sides' {
         (Get-Command -Module Spawn -CommandType Function).Name | Sort-Object | Should -Be @(
-            'Close-AgentWindow', 'Get-AgentKickoff', 'Get-AgentPane', 'Get-AgentPaneText',
+            'Close-AgentWindow', 'Get-AgentKickoff', 'Get-AgentKickoffPalette', 'Get-AgentPane', 'Get-AgentPaneText',
             'Get-AgentWindow', 'Start-AgentSession', 'Test-AgentWorkDirTrust')
     }
 }

@@ -1,0 +1,6 @@
+{
+  "commands": [
+    { "id": "rocky.open", "title": "Rocky: Open", "subtitle": "Plain Claude session in the rocky tree", "icon": "E756", "run": "Start-RockySession" },
+    { "id": "rocky.spawn.list", "title": "Rocky: Spawn", "icon": "E768", "list": "Get-AgentKickoffPalette" }
+  ]
+}

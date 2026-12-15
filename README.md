@@ -72,6 +72,39 @@ that already loaded it keeps it until it closes.
 
 To add a module, put it in `Available/<Name>/` and give it an entry in `modules.json`.
 
+### Command Palette commands
+
+A module that ships a `palette.json` gets commands in PowerToys Command Palette, through the
+Workbench extension (`mallek/command-palette`). Enabling the module adds them and disabling it
+removes them. Nothing needs a build.
+
+```json
+{ "commands": [
+  { "id": "rocky.open", "title": "Rocky: Open", "icon": "E756", "run": "Start-RockySession" },
+  { "id": "rocky.spawn.list", "title": "Rocky: Spawn", "icon": "E768", "list": "Get-AgentKickoffPalette" }
+] }
+```
+
+Never change an `id` once it is in use: hotkeys and aliases are bound to it. `icon` is a
+Segoe Fluent Icons code. Optional: `subtitle`, and `toast` for what `run` says when it worked.
+Each command has one of:
+
+- `run`: a PowerShell line. It runs with no profile, and a failure shows its error message.
+- `list`: a command that writes one JSON object, shown as a page.
+- `native`: the name of a command built into Workbench (`window.rescue`, `window.pull`).
+
+A list looks like this. Only an item's `title` is required. `watch` names files or folders that
+refresh the list when they change, and each `more` entry has either `run` or `copy`.
+
+```json
+{ "subtitle": "now: music",
+  "watch": ["C:\\path\\config.txt"],
+  "items": [ { "title": "music", "subtitle": "", "section": "", "icon": "EC4F",
+    "tags": [ { "text": "current", "color": "#E08A2E" } ], "details": "markdown",
+    "run": "Set-AudioMode music", "toast": "Audio: MUSIC",
+    "more": [ { "title": "Copy name", "copy": "music" } ] } ] }
+```
+
 ### Per-machine config
 
 `~\.config\powershell\machine.json` is in no repo. The commands above write the first
@@ -97,6 +130,9 @@ whole list. NightlyClose has no defaults: without `gitHubOwner` it does not read
 requests, and without `jiraSite` (or `ATLASSIAN_SITE` in the assistant's `.env`) it does
 not read Jira. Setting names are case sensitive.
 
+`Zones.monitor` is FancyZones' name for the monitor Zones: Layout switches. Until it is set,
+that page lists the names to choose from.
+
 There is no setting that turns permission checks off. Spawn launches every session with
 `--permission-mode` (auto by default) on every machine.
 
@@ -106,7 +142,7 @@ runs it last.
 ### Tests
 
 ```powershell
-pwsh -NoProfile -Command "Import-Module .\Available\Pester; Invoke-Pester Core, Available\Spawn, Available\OpEnv, Available\DeepClaude, Available\Dispatch, Available\Marvin, Available\NightlyClose"
+pwsh -NoProfile -Command "Import-Module .\Available\Pester; Invoke-Pester Core, Available\Spawn, Available\OpEnv, Available\DeepClaude, Available\Dispatch, Available\Marvin, Available\NightlyClose, Available\Rocky, Available\AudioMode, Available\Zones"
 ```
 
 ## Notes

@@ -1,0 +1,5 @@
+{
+  "commands": [
+    { "id": "bench.audio.mode", "title": "Audio: Mode", "icon": "E767", "list": "Get-AudioModePalette" }
+  ]
+}

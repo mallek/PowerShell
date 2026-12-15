@@ -1,0 +1,5 @@
+{
+  "commands": [
+    { "id": "bench.zones.layout", "title": "Zones: Layout", "icon": "F0E2", "list": "Get-ZonesPalette" }
+  ]
+}
