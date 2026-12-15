@@ -15,7 +15,7 @@ Describe 'palette.json' {
         $ids = foreach ($file in Get-ChildItem $script:available -Recurse -Depth 1 -Filter palette.json) {
             (Get-Content $file.FullName -Raw | ConvertFrom-Json).commands.id
         }
-        foreach ($id in @('rocky.open', 'rocky.spawn.list', 'bench.audio.mode', 'bench.zones.layout', 'bench.window.rescue', 'bench.window.pull', 'marvin.open', 'marvin.spawn.list')) {
+        foreach ($id in @('rocky.open', 'rocky.spawn.list', 'bench.audio.mode', 'bench.zones.layout', 'bench.window.rescue', 'bench.window.pull', 'marvin.open', 'marvin.spawn.list', 'marvin.windows.list')) {
             $ids | Should -Contain $id
         }
         @($ids | Group-Object | Where-Object Count -gt 1).Count | Should -Be 0

@@ -1,6 +1,7 @@
 {
   "commands": [
     { "id": "marvin.open", "title": "Marvin: Open", "subtitle": "Open MARVIN, or go back to the running session", "icon": "E756", "run": "Start-MarvinSession -Psmux" },
-    { "id": "marvin.spawn.list", "title": "Marvin: Spawn", "icon": "E768", "list": "Get-AgentKickoffPalette" }
+    { "id": "marvin.spawn.list", "title": "Marvin: Spawn", "icon": "E768", "list": "Get-AgentKickoffPalette" },
+    { "id": "marvin.windows.list", "title": "Marvin: Windows", "subtitle": "Switch MARVIN's psmux session to one of its windows", "icon": "E7C4", "list": "Get-MarvinWindowPalette" }
   ]
 }

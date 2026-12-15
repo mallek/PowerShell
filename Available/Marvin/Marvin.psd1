@@ -1,6 +1,6 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.6.0'
+    ModuleVersion = '1.7.0'
     RequiredModules = @(@{ModuleName='Spawn'; ModuleVersion='1.10.0'})
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
@@ -8,7 +8,7 @@
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
     Description = 'MARVIN - Manages Appointments, Reads Various Important Notifications. AI Chief of Staff powered by Claude Code.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession', 'Stop-MarvinSession')
+    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession', 'Stop-MarvinSession', 'Show-MarvinWindow', 'Get-MarvinWindowPalette')
     CmdletsToExport = @()
     VariablesToExport = @()
     AliasesToExport = @('mstart', 'mdispatch', 'mstop')
@@ -16,6 +16,12 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.7.0
+- palette.json: Marvin: Windows lists the windows of the marvin psmux session (Get-MarvinWindowPalette). Enter runs Show-MarvinWindow.
+- Show-MarvinWindow -Name <window>: the palette's prefix + w. Selects that window in the session and brings the attached Windows Terminal tab (found by its MARVIN title) to the front. It opens an attached tab only when no terminal is attached. psmux has one view per session, so a second attached tab always mirrors the first; -NewTab opens one anyway. -DryRun returns the commands.
+
+- Start-MarvinSession -Psmux (Marvin: Open, mstart -Psmux) brings the attached tab to the front when the session already has one, and no longer opens a second tab that mirrors it. With no tab attached, or if the tab cannot be found, it opens one as before. The NODISPATCH marker is left alone when nothing is launched.
+
 Version 1.6.0
 - palette.json: Marvin: Open (mstart -Psmux) and Marvin: Spawn in the Command Palette.
 - Requires Spawn 1.10.0.

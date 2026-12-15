@@ -65,10 +65,52 @@ Describe 'Start-MarvinSession NODISPATCH marker' {
             param($MHome)
             $script:MarvinHome = $MHome
             Mock wt.exe {}
+            Mock Get-MarvinPsmuxClientCount { 0 }
+            Mock Show-MarvinTerminal { $false }
             Start-MarvinSession -Psmux -NoDispatch
             Should -Invoke wt.exe -Times 1 -Exactly
         }
         Test-Path -LiteralPath $script:marker | Should -BeTrue
+    }
+    It 'brings the attached tab forward instead of opening a second one, and leaves the marker alone' {
+        New-Item -ItemType Directory (Split-Path -Parent $script:marker) -Force | Out-Null
+        New-Item -ItemType File $script:marker | Out-Null
+        InModuleScope Marvin -Parameters @{ MHome = $script:mhome } {
+            param($MHome)
+            $script:MarvinHome = $MHome
+            Mock wt.exe {}
+            Mock Get-MarvinPsmuxClientCount { 1 }
+            # Always mocked: the real one raises a window on the machine running the tests.
+            Mock Show-MarvinTerminal { $true }
+            Start-MarvinSession -Psmux
+            Should -Invoke Show-MarvinTerminal -Times 1 -Exactly
+            Should -Invoke wt.exe -Times 0 -Exactly
+        }
+        Test-Path -LiteralPath $script:marker | Should -BeTrue
+    }
+    It 'opens a tab when one is attached but cannot be found' {
+        InModuleScope Marvin -Parameters @{ MHome = $script:mhome } {
+            param($MHome)
+            $script:MarvinHome = $MHome
+            Mock wt.exe {}
+            Mock Get-MarvinPsmuxClientCount { 1 }
+            Mock Show-MarvinTerminal { $false }
+            Start-MarvinSession -Psmux
+            Should -Invoke wt.exe -Times 1 -Exactly
+        }
+    }
+    It 'never looks for a tab on the plain wt path or a dry run' {
+        InModuleScope Marvin -Parameters @{ MHome = $script:mhome } {
+            param($MHome)
+            $script:MarvinHome = $MHome
+            Mock wt.exe {}
+            Mock Get-MarvinPsmuxClientCount { 1 }
+            Mock Show-MarvinTerminal { $true }
+            Start-MarvinSession
+            Start-MarvinSession -Psmux -DryRun | Out-Null
+            Should -Invoke Show-MarvinTerminal -Times 0 -Exactly
+            Should -Invoke wt.exe -Times 1 -Exactly
+        }
     }
     It 'removes the marker on a default -Psmux launch' {
         New-Item -ItemType Directory (Split-Path -Parent $script:marker) -Force | Out-Null
@@ -77,6 +119,8 @@ Describe 'Start-MarvinSession NODISPATCH marker' {
             param($MHome)
             $script:MarvinHome = $MHome
             Mock wt.exe {}
+            Mock Get-MarvinPsmuxClientCount { 0 }
+            Mock Show-MarvinTerminal { $false }
             Start-MarvinSession -Psmux
             Should -Invoke wt.exe -Times 1 -Exactly
         }
@@ -161,5 +205,127 @@ Describe 'Stop-MarvinSession' {
         Stop-MarvinSession -Force
         Should -Invoke -ModuleName Marvin Get-AgentPane -Times 0 -Exactly
         Should -Invoke -ModuleName Marvin psmux -Times 1 -Exactly
+    }
+}
+
+Describe 'Get-MarvinPsmuxWindow' {
+    It 'parses each window, keeping a name that contains the separator' {
+        InModuleScope Marvin {
+            Mock psmux { $global:LASTEXITCODE = 0; '0|1|2|0|node|marvin'; '3|0|1|1|pwsh|odd|name' }
+            $w = @(Get-MarvinPsmuxWindow)
+            $w.Count | Should -Be 2
+            $w[0].Name | Should -Be 'marvin'
+            $w[0].Active | Should -BeTrue
+            $w[0].Panes | Should -Be 2
+            $w[1].Index | Should -Be 3
+            $w[1].Dead | Should -BeTrue
+            $w[1].Name | Should -Be 'odd|name'
+        }
+    }
+    It 'returns nothing when the session is not running' {
+        InModuleScope Marvin {
+            Mock psmux { $global:LASTEXITCODE = 1 }
+            @(Get-MarvinPsmuxWindow).Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'Show-MarvinWindow' {
+    BeforeEach {
+        Mock -ModuleName Marvin wt.exe {}
+        Mock -ModuleName Marvin psmux { $global:LASTEXITCODE = 0 }
+        # Always mocked: the real one raises a window on the machine running the tests.
+        Mock -ModuleName Marvin Show-MarvinTerminal { $true }
+        Mock -ModuleName Marvin Get-MarvinPsmuxWindow {
+            @([pscustomobject]@{ Index = 0; Name = 'marvin'; Active = $true; Panes = 2; Dead = $false; Command = 'node' },
+              [pscustomobject]@{ Index = 2; Name = 'inventory'; Active = $false; Panes = 1; Dead = $false; Command = 'node' })
+        }
+    }
+
+    It 'selects the window by index and brings the attached tab forward, opening none' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 1 }
+        Show-MarvinWindow -Name inventory
+        Should -Invoke -ModuleName Marvin psmux -Times 1 -Exactly -ParameterFilter { ($args -join ' ') -eq '-L marvin select-window -t marvin:2' }
+        Should -Invoke -ModuleName Marvin Show-MarvinTerminal -Times 1 -Exactly
+        Should -Invoke -ModuleName Marvin wt.exe -Times 0 -Exactly
+    }
+    It 'still succeeds when the attached tab cannot be found' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 1 }
+        Mock -ModuleName Marvin Show-MarvinTerminal { $false }
+        { Show-MarvinWindow -Name inventory } | Should -Not -Throw
+        Should -Invoke -ModuleName Marvin wt.exe -Times 0 -Exactly
+    }
+    It 'says in a dry run that it would bring the tab forward, and does not' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 1 }
+        $out = Show-MarvinWindow -Name inventory -DryRun
+        $out[1] | Should -Match 'to the front'
+        Should -Invoke -ModuleName Marvin Show-MarvinTerminal -Times 0 -Exactly
+    }
+    It 'opens one attached tab when no terminal is attached' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 0 }
+        Show-MarvinWindow -Name inventory
+        Should -Invoke -ModuleName Marvin psmux -Times 1 -Exactly
+        Should -Invoke -ModuleName Marvin wt.exe -Times 1 -Exactly
+        Should -Invoke -ModuleName Marvin Show-MarvinTerminal -Times 0 -Exactly
+    }
+    It 'opens a tab anyway with -NewTab' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 1 }
+        Show-MarvinWindow -Name marvin -NewTab
+        Should -Invoke -ModuleName Marvin wt.exe -Times 1 -Exactly
+    }
+    It 'attaches, and never starts or kills anything, in the tab it opens' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 0 }
+        $out = Show-MarvinWindow -Name inventory -DryRun
+        $out[0] | Should -Be 'psmux -L marvin select-window -t marvin:2'
+        $out[1] | Should -Match '^wt\.exe -w agent-relay new-tab '
+        $out[1] | Should -Match ([regex]::Escape('psmux -L marvin attach-session -t marvin'))
+        ($out -join ' ') | Should -Not -Match 'new-session|kill-|claude'
+        Should -Invoke -ModuleName Marvin psmux -Times 0 -Exactly
+        Should -Invoke -ModuleName Marvin wt.exe -Times 0 -Exactly
+    }
+    It 'refuses a window that is not there' {
+        { Show-MarvinWindow -Name gone } | Should -Throw '*No window named*'
+        Should -Invoke -ModuleName Marvin psmux -Times 0 -Exactly
+    }
+    It 'says so when the session is not running' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxWindow { }
+        { Show-MarvinWindow -Name marvin } | Should -Throw '*not running*'
+    }
+    It 'fails when psmux cannot select the window' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 0 }
+        Mock -ModuleName Marvin psmux { $global:LASTEXITCODE = 1 }
+        { Show-MarvinWindow -Name inventory } | Should -Throw '*select-window failed*'
+        Should -Invoke -ModuleName Marvin wt.exe -Times 0 -Exactly
+    }
+}
+
+Describe 'Get-MarvinWindowPalette' {
+    It 'lists every window, marks the one showing, and runs Show-MarvinWindow' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxClientCount { 1 }
+        Mock -ModuleName Marvin Get-MarvinPsmuxWindow {
+            @([pscustomobject]@{ Index = 0; Name = 'marvin'; Active = $true; Panes = 2; Dead = $false; Command = 'node' },
+              [pscustomobject]@{ Index = 1; Name = "it's"; Active = $false; Panes = 1; Dead = $true; Command = 'pwsh' })
+        }
+        $p = Get-MarvinWindowPalette | ConvertFrom-Json
+        $p.subtitle | Should -Be '2 windows, 1 tab attached'
+        $p.items.title | Should -Be @('marvin', "it's")
+        $p.items[0].subtitle | Should -Be 'window 0, 2 panes, node'
+        $p.items[0].tags.text | Should -Be 'showing'
+        $p.items[1].tags.text | Should -Be 'ended'
+        $p.items[0].details | Should -Match 'brings its tab to the front'
+        $p.items[0].toast | Should -BeNullOrEmpty
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($p.items[1].run, [ref]$null, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $call = $ast.EndBlock.Statements[0].PipelineElements[0]
+        $call.GetCommandName() | Should -Be 'Show-MarvinWindow'
+        $call.CommandElements[2].Value | Should -Be "it's"
+        $p.items[1].more[0].run | Should -Match ' -NewTab$'
+    }
+    It 'offers to start MARVIN when the session is not running' {
+        Mock -ModuleName Marvin Get-MarvinPsmuxWindow { }
+        $p = Get-MarvinWindowPalette | ConvertFrom-Json
+        @($p.items).Count | Should -Be 1
+        $p.items[0].run | Should -Be 'Start-MarvinSession -Psmux'
     }
 }

@@ -75,8 +75,9 @@ function Start-MarvinSession {
         'marvin') inside the Windows Terminal tab, instead of directly in the tab.
         Spawned sessions then open as sibling psmux windows, agent teams get split
         panes, and everything survives the terminal closing. Running it again while
-        the session exists re-attaches instead of starting a second MARVIN. Detaching
-        (prefix + d) closes the tab and leaves every window running.
+        the session exists never starts a second MARVIN: with a tab already attached
+        it brings that tab to the front, and with none it re-attaches in a new tab.
+        Detaching (prefix + d) closes the tab and leaves every window running.
     .PARAMETER NoDispatch
         With -Psmux, skip starting the dispatch pane (Start-Dispatcher). The
         dispatcher starts only when the psmux session is created; re-attaching to an
@@ -124,6 +125,12 @@ function Start-MarvinSession {
     }
 
     $command = "$prep; $marvin"
+
+    # Already open in a tab: go to that tab. A second one could only mirror it, since
+    # psmux has one view per session. If the tab cannot be found, open one as before.
+    if ($Psmux -and -not $DryRun -and (Get-MarvinPsmuxClientCount) -gt 0 -and (Show-MarvinTerminal)) {
+        return
+    }
 
     if ($Psmux) {
         # MARVIN's pane: quick profile (the banner is never seen behind claude), then
@@ -316,6 +323,262 @@ function Get-RunningSpawnPane {
     }
 }
 
+function Get-MarvinPsmuxWindow {
+    # Every window of the marvin psmux session, or nothing when it is not running.
+    if (-not (Get-Command psmux -ErrorAction SilentlyContinue)) {
+        return
+    }
+
+    # The name comes last: it is the one field that could contain the separator.
+    $format = '#{window_index}|#{window_active}|#{window_panes}|#{pane_dead}|#{pane_current_command}|#{window_name}'
+    $lines = & psmux -L $script:MarvinPsmuxNamespace list-windows -t $script:MarvinPsmuxSession -F $format 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        return
+    }
+
+    foreach ($line in @($lines | Where-Object { $_ })) {
+        $f = $line -split '\|', 6
+        [pscustomobject]@{
+            Index   = [int]$f[0]
+            Active  = ($f[1] -eq '1')
+            Panes   = [int]$f[2]
+            Dead    = ($f[3] -eq '1')
+            Command = $f[4]
+            Name    = $f[5]
+        }
+    }
+}
+
+function Get-MarvinPsmuxClientCount {
+    # How many terminals are attached to the session right now. One line per client.
+    if (-not (Get-Command psmux -ErrorAction SilentlyContinue)) {
+        return 0
+    }
+    $lines = & psmux -L $script:MarvinPsmuxNamespace list-clients -t $script:MarvinPsmuxSession 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        return 0
+    }
+    return @($lines | Where-Object { $_ -and $_.Trim() }).Count
+}
+
+function Show-MarvinTerminal {
+    # Bring the Windows Terminal tab that hosts the psmux client to the front: select
+    # the tab, then raise its window. Returns $false when there is no such tab.
+    # The tab is found by the title Start-MarvinSession and Show-MarvinWindow give it;
+    # Windows Terminal is one process for all its windows, so a process id cannot tell
+    # them apart.
+    param(
+        [string]$Title = 'MARVIN',
+        [switch]$FindOnly
+    )
+
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -ErrorAction Stop
+    } catch {
+        return $false
+    }
+    $element = [System.Windows.Automation.AutomationElement]
+    $scope = [System.Windows.Automation.TreeScope]
+    $isWindow = [System.Windows.Automation.PropertyCondition]::new($element::ClassNameProperty, 'CASCADIA_HOSTING_WINDOW_CLASS')
+    $isTab = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem),
+        [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $Title))
+
+    foreach ($window in $element::RootElement.FindAll($scope::Children, $isWindow)) {
+        $tab = $window.FindFirst($scope::Descendants, $isTab)
+        if (-not $tab) {
+            continue
+        }
+        if ($FindOnly) {
+            return $true
+        }
+
+        $select = $null
+        if ($tab.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$select) -and -not $select.Current.IsSelected) {
+            $select.Select()
+        }
+
+        if (-not ('MarvinModule.Foreground' -as [type])) {
+            # Windows lets a background process take the foreground only if it was the
+            # last to send input, so when the plain call is refused an Alt key is held
+            # across a second try.
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace MarvinModule {
+    public static class Foreground {
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+        [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+        public static bool Raise(IntPtr window) {
+            if (IsIconic(window)) {
+                ShowWindow(window, 9);
+            }
+            SetForegroundWindow(window);
+            if (GetForegroundWindow() == window) {
+                return true;
+            }
+            keybd_event(0x12, 0, 0, UIntPtr.Zero);
+            SetForegroundWindow(window);
+            keybd_event(0x12, 0, 2, UIntPtr.Zero);
+            return GetForegroundWindow() == window;
+        }
+    }
+}
+'@
+        }
+        return [MarvinModule.Foreground]::Raise([IntPtr]$window.Current.NativeWindowHandle)
+    }
+
+    return $false
+}
+
+function Show-MarvinWindow {
+    <#
+    .SYNOPSIS
+        Switch MARVIN's psmux session to one of its windows and bring it forward.
+    .DESCRIPTION
+        The action behind Marvin: Windows in the Command Palette: the palette's
+        version of prefix + w. psmux has one view per session: every terminal
+        attached to it shows the same window, so a second tab can only ever mirror the
+        first. This therefore selects the window in the session and brings the
+        attached Windows Terminal tab to the front. It opens a tab only when no
+        terminal is attached yet. It never starts or stops anything inside the session.
+    .PARAMETER Name
+        The window's name, as Get-AgentWindow and the psmux status bar show it.
+    .PARAMETER NewTab
+        Open an attached tab even when one already exists. Both tabs then show the
+        same window.
+    .PARAMETER DryRun
+        Return the commands without running them.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)][string]$Name,
+        [switch]$NewTab,
+        [switch]$DryRun
+    )
+
+    $ns = $script:MarvinPsmuxNamespace
+    $session = $script:MarvinPsmuxSession
+    $windows = @(Get-MarvinPsmuxWindow)
+    if (-not $windows) {
+        throw "MARVIN's psmux session is not running. Start it with Marvin: Open (mstart -Psmux)."
+    }
+    $window = $windows | Where-Object Name -eq $Name | Select-Object -First 1
+    if (-not $window) {
+        throw "No window named '$Name' in MARVIN's psmux session. It may have closed."
+    }
+
+    # By index, read a moment ago: a name could hold characters psmux reads as a target.
+    $selectArgs = @('-L', $ns, 'select-window', '-t', "${session}:$($window.Index)")
+    $attach = $NewTab -or (Get-MarvinPsmuxClientCount) -eq 0
+
+    # TMUX is cleared so psmux's nesting guard never mistakes the tab for a pane.
+    $command = "`$env:TMUX=`$null; psmux -L $ns attach-session -t $session"
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+    $wtHead = @('-w', $script:MarvinWindow, 'new-tab', '-d', $script:MarvinHome, '--title', 'MARVIN', '--', 'pwsh.exe', '-NoProfile')
+
+    if ($DryRun) {
+        $lines = @('psmux ' + ($selectArgs -join ' '))
+        if (-not $attach) {
+            $lines += 'bring the Windows Terminal tab titled MARVIN to the front'
+        } else {
+            $lines += 'wt.exe ' + ((($wtHead + @('-Command', $command)) | ForEach-Object {
+                if ($_ -match '\s') {
+                    '"' + $_ + '"'
+                } else {
+                    $_
+                }
+            }) -join ' ')
+        }
+        return $lines
+    }
+
+    & psmux @selectArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "psmux select-window failed with exit code $LASTEXITCODE"
+    }
+    if ($attach) {
+        & wt.exe @($wtHead + @('-EncodedCommand', $encoded))
+    } else {
+        # The window is selected either way; a tab that cannot be found is not an error.
+        Show-MarvinTerminal | Out-Null
+    }
+}
+
+function Get-MarvinWindowPalette {
+    <#
+    .SYNOPSIS
+        The windows of MARVIN's psmux session as a Command Palette list (JSON).
+    .DESCRIPTION
+        The list command behind Marvin: Windows. The profile repo's README, "Command
+        Palette commands", has the shape. Enter on an item runs Show-MarvinWindow.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $windows = @(Get-MarvinPsmuxWindow)
+    if (-not $windows) {
+        return @{
+            subtitle = 'not running'
+            items = @(@{
+                    title = 'MARVIN is not running'
+                    subtitle = 'Enter starts it in psmux'
+                    icon = 'E756'
+                    run = 'Start-MarvinSession -Psmux'
+                })
+        } | ConvertTo-Json -Depth 6 -Compress
+    }
+
+    $clients = Get-MarvinPsmuxClientCount
+    $onEnter = if ($clients -gt 0) {
+        'Enter switches the session to this window and brings its tab to the front. A tab is already attached, so no new one opens.'
+    } else {
+        'Enter switches the session to this window and opens a tab attached to it.'
+    }
+
+    $items = @(foreach ($window in $windows) {
+            $quoted = "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($window.Name) + "'"
+            $run = "Show-MarvinWindow -Name $quoted"
+            $tags = @()
+            if ($window.Active) {
+                $tags += @{ text = 'showing'; color = '#E08A2E' }
+            }
+            if ($window.Dead) {
+                $tags += @{ text = 'ended' }
+            }
+
+            @{
+                title = $window.Name
+                subtitle = "window $($window.Index), $($window.Panes) $(if ($window.Panes -eq 1) { 'pane' } else { 'panes' }), $($window.Command)"
+                icon = 'E756'
+                tags = $tags
+                details = @(
+                    "- **Window:** $($window.Index)"
+                    "- **Panes:** $($window.Panes)"
+                    "- **Running:** $($window.Command)$(if ($window.Dead) { ' (ended)' })"
+                    ''
+                    $onEnter
+                    ''
+                    'psmux has one view per session, so every attached tab shows the same window.'
+                ) -join "`n"
+                run = $run
+                more = @(
+                    @{ title = 'Open another attached tab'; icon = 'E8A7'; run = "$run -NewTab" }
+                    @{ title = 'Copy name'; copy = $window.Name }
+                )
+            }
+        })
+
+    @{
+        subtitle = "$($windows.Count) $(if ($windows.Count -eq 1) { 'window' } else { 'windows' }), $clients $(if ($clients -eq 1) { 'tab' } else { 'tabs' }) attached"
+        items = $items
+    } | ConvertTo-Json -Depth 6 -Compress
+}
+
 function mcode {
     <#
     .SYNOPSIS
@@ -330,4 +593,4 @@ function mcode {
 Set-Alias -Name mstart -Value Start-MarvinSession
 Set-Alias -Name mdispatch -Value Start-Dispatcher
 Set-Alias -Name mstop -Value Stop-MarvinSession
-Export-ModuleMember -Function @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession', 'Stop-MarvinSession') -Alias @('mstart', 'mdispatch', 'mstop')
+Export-ModuleMember -Function @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession', 'Stop-MarvinSession', 'Show-MarvinWindow', 'Get-MarvinWindowPalette') -Alias @('mstart', 'mdispatch', 'mstop')
