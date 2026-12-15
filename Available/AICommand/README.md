@@ -507,7 +507,7 @@ $PSVersionTable.PSVersion
 - **API Keys**: Protect your API keys - never commit them to version control
 - **Command Review**: Always review generated commands, especially with `-Execute`
 - **Context Sharing**: System context is sent to the AI provider - be aware of sensitive information
-- **Skip Permissions Flag**: The module uses `--dangerously-skip-permissions` for Claude CLI convenience
+- **Permissions**: The Claude CLI is called in print mode with permission checks on; the module never passes `--dangerously-skip-permissions`
 - **Untrusted Input**: Don't use this module with untrusted or malicious prompts
 
 ## Limitations

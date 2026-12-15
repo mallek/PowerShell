@@ -3,7 +3,7 @@
     RootModule = 'AICommand.psm1'
 
     # Version number of this module.
-    ModuleVersion = '1.2.0'
+    ModuleVersion = '1.2.1'
 
     # ID used to uniquely identify this module
     GUID = 'a3f1c4d7-8e2b-4f9a-b5c6-1d8e7f2a9b3c'
@@ -55,6 +55,9 @@
 
             # ReleaseNotes of this module
             ReleaseNotes = @'
+Version 1.2.1
+- The Claude provider no longer passes --dangerously-skip-permissions. It runs claude --print with permission checks on.
+
 Version 1.2.0
 - Added configuration system for default provider and model settings
 - New functions: Set-AICommandConfig and Get-AICommandConfig

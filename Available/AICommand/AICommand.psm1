@@ -278,10 +278,9 @@ function Invoke-ProviderCommand {
         'claude' {
             # Use Claude Code CLI with print mode
             try {
-                $args = @(
-                    '--print',  # Print mode for non-interactive use
-                    '--dangerously-skip-permissions'  # Skip permission prompts
-                )
+                # Print mode only. The reply is text; no tool needs to run, so
+                # permission checks stay on.
+                $args = @('--print')
 
                 if ($Model) {
                     $args += @('--model', $Model)
