@@ -1,4 +1,4 @@
-$script:DefaultHome = 'C:\Users\travishaley\marvin'
+$script:DefaultHome = Join-Path $HOME 'marvin'
 $script:ProjectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
 $script:SkillDir = Join-Path $env:USERPROFILE '.claude\skills\nightly-close'
 $script:TaskName = 'marvin-nightly-close'

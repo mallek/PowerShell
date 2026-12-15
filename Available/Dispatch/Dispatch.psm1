@@ -1,4 +1,6 @@
-$script:DefaultRoot = 'C:\Users\travishaley\marvin\state\dispatcher'
+. "$PSScriptRoot\..\..\Core\MachineConfig.ps1"
+
+$script:DefaultRoot = Get-MachineSetting -Module Dispatch -Name root -Default (Join-Path $HOME 'marvin\state\dispatcher')
 $script:ActiveStartHour = 7
 $script:ActiveEndHour = 18
 $script:MinWakeSeconds = 60

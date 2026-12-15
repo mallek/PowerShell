@@ -1,0 +1,19 @@
+{
+    "AICommand": { "roles": ["*"], "load": "startup" },
+    "DeepClaude": { "roles": ["desktop", "work"], "load": "ondemand" },
+    "Dispatch": { "roles": ["work"], "load": "ondemand" },
+    "ElasticsearchEncode": { "roles": ["work"], "load": "ondemand" },
+    "Marvin": { "roles": ["work"], "load": "ondemand" },
+    "NightlyClose": { "roles": ["work"], "load": "ondemand" },
+    "OpEnv": { "roles": ["desktop"], "load": "ondemand" },
+    "Pester": { "roles": ["desktop", "work"], "load": "ondemand" },
+    "posh-git": { "roles": ["*"], "load": "startup" },
+    "Profile": { "roles": ["*"], "load": "startup" },
+    "PSColor": { "roles": [], "load": "startup" },
+    "PSFzf": { "roles": ["*"], "load": "startup" },
+    "Rocky": { "roles": ["desktop"], "load": "ondemand" },
+    "Spawn": { "roles": ["desktop", "work"], "load": "ondemand" },
+    "StreamUtils": { "roles": ["*"], "load": "startup" },
+    "StringUtils": { "roles": ["*"], "load": "startup" },
+    "Write-Ascii": { "roles": ["*"], "load": "startup" }
+}

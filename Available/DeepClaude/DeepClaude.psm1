@@ -1,8 +1,20 @@
 #
 # DeepClaude PowerShell Module
 # Launches Claude Code against DeepSeek's Anthropic-compatible endpoint.
-# The API key lives outside this repo (default: ~/.secrets/deepseek-key.env).
+# The API key lives outside this repo. By default it comes from a 1Password Environment
+# through the OpEnv module (openv), which hands it to claude only. A key file still works
+# with -KeyFile.
 #
+
+function Test-DeepClaudeOpEnv {
+    param([Parameter(Mandatory)][string]$Name)
+
+    if (-not (Get-Command Get-OpEnv -ErrorAction SilentlyContinue)) {
+        return $false
+    }
+    return [bool](Get-OpEnv | Where-Object { $_.Name -eq $Name -and $_.HasToken })
+}
+
 
 function Read-DeepSeekKey {
     <#
@@ -55,12 +67,19 @@ function Start-DeepClaude {
     .SYNOPSIS
         Run Claude Code against DeepSeek for this session only.
     .DESCRIPTION
-        Reads the API key from a file outside the repo, sets the Anthropic-compatible
-        environment variables, runs claude, then removes every variable it set so a
-        plain `claude` afterwards still hits Anthropic. Extra arguments pass through
-        to claude.
+        Sets the Anthropic-compatible environment variables, runs claude, then removes
+        every variable it set so a plain `claude` afterwards still hits Anthropic. Extra
+        arguments pass through to claude.
+
+        The API key comes from the 1Password Environment named by -OpEnvName, which must
+        hold a variable called ANTHROPIC_AUTH_TOKEN. It is injected into the claude
+        process only and never enters this PowerShell session. If no token is stored for
+        that name, or -KeyFile is given, the key is read from a file instead.
+    .PARAMETER OpEnvName
+        Name of the stored OpEnv token (see Get-OpEnv). Defaults to deepclaude.
     .PARAMETER KeyFile
-        Path to the key file. Defaults to ~/.secrets/deepseek-key.env.
+        Path to a key file. Giving it turns the 1Password path off. Without it, and
+        without a stored token, ~/.secrets/deepseek-key.env is tried.
     .PARAMETER Model
         Primary model (also used for the Opus and Sonnet tiers).
     .PARAMETER FastModel
@@ -80,7 +99,8 @@ function Start-DeepClaude {
     #>
     [CmdletBinding(PositionalBinding = $false)]
     param(
-        [string]$KeyFile = (Join-Path $HOME '.secrets\deepseek-key.env'),
+        [string]$OpEnvName = 'deepclaude',
+        [string]$KeyFile,
         [string]$Model = 'deepseek-v4-pro',
         [string]$FastModel = 'deepseek-flash',
         [string]$ConfigDir = (Join-Path $HOME '.claude-deepseek'),
@@ -90,11 +110,17 @@ function Start-DeepClaude {
         [string[]]$ClaudeArgs
     )
 
-    $key = Read-DeepSeekKey -Path $KeyFile
+    $useOp = (-not $PSBoundParameters.ContainsKey('KeyFile')) -and (Test-DeepClaudeOpEnv -Name $OpEnvName)
+    $key = $null
+    if (-not $useOp) {
+        if (-not $KeyFile) {
+            $KeyFile = Join-Path $HOME '.secrets\deepseek-key.env'
+        }
+        $key = Read-DeepSeekKey -Path $KeyFile
+    }
 
     $vars = [ordered]@{
         ANTHROPIC_BASE_URL             = 'https://api.deepseek.com/anthropic'
-        ANTHROPIC_AUTH_TOKEN           = $key
         ANTHROPIC_MODEL                = $Model
         ANTHROPIC_DEFAULT_OPUS_MODEL   = $Model
         ANTHROPIC_DEFAULT_SONNET_MODEL = $Model
@@ -104,6 +130,9 @@ function Start-DeepClaude {
     if (-not $NoIsolation) {
         $vars['CLAUDE_CONFIG_DIR'] = $ConfigDir
     }
+    if (-not $useOp) {
+        $vars['ANTHROPIC_AUTH_TOKEN'] = $key
+    }
 
     if ($DryRun) {
         $lines = foreach ($name in $vars.Keys) {
@@ -112,6 +141,10 @@ function Start-DeepClaude {
                 $value = '***'
             }
             "$name=$value"
+        }
+        if ($useOp) {
+            $lines = @($lines) + "ANTHROPIC_AUTH_TOKEN=(from 1Password Environment '$OpEnvName')"
+            return (($lines + "openv $OpEnvName -NoMasking -- claude $($ClaudeArgs -join ' ')") -join "`n")
         }
         return (($lines + "claude $($ClaudeArgs -join ' ')") -join "`n")
     }
@@ -126,7 +159,14 @@ function Start-DeepClaude {
         foreach ($name in $vars.Keys) {
             [Environment]::SetEnvironmentVariable($name, $vars[$name], 'Process')
         }
-        & claude @ClaudeArgs
+        if ($useOp) {
+            # op run puts ANTHROPIC_AUTH_TOKEN into the claude process only. -NoMasking,
+            # because claude is a full-screen terminal program.
+            Invoke-OpEnv -Name $OpEnvName -NoMasking -Command (@('claude') + @($ClaudeArgs | Where-Object { $null -ne $_ }))
+        }
+        else {
+            & claude @ClaudeArgs
+        }
     }
     finally {
         foreach ($name in $vars.Keys) {

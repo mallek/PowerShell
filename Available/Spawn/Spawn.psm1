@@ -5,6 +5,168 @@
 # session.
 #
 
+. "$PSScriptRoot\..\..\Core\MachineConfig.ps1"
+
+# The launch policy lives here and nowhere else. Skills, the Command Palette
+# extension, and the shell all hand Start-AgentSession a kickoff file and let
+# its header decide model, effort, work dir, and window. Permissions are not the
+# header's to decide: every session launches in a permission mode, auto by default,
+# and nothing here can start one with permission checks off.
+$script:AssistantRoot = Get-MachineSetting -Module Spawn -Name assistantRoot -Default (Join-Path $HOME 'rocky')
+$script:TrustedRoots = @(Get-MachineSetting -Module Spawn -Name trustedRoots -Default @($script:AssistantRoot, 'D:\Skunkworks'))
+$script:AutoSpawnPhases = @('brainstorm', 'plan', 'implement')
+$script:HighEffortPhases = @('brainstorm', 'plan')
+
+function Test-TrustedWorkDir {
+    param([string]$Path)
+
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Container)) {
+        return $false
+    }
+
+    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    foreach ($root in $script:TrustedRoots) {
+        $rootFull = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+        if ($full -ieq $rootFull -or $full.StartsWith($rootFull + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Get-KickoffHeader {
+    param([string[]]$Lines, [string]$Name)
+
+    foreach ($line in $Lines) {
+        if ($line -match '^\s*(?:-\s*)?\*\*([A-Za-z ]+):\*\*\s*(.*)$' -and $Matches[1] -ieq $Name) {
+            return $Matches[2]
+        }
+    }
+
+    return $null
+}
+
+function Get-AgentKickoff {
+    <#
+    .SYNOPSIS
+        Read a kickoff or handoff file and return the launch its header implies.
+    .DESCRIPTION
+        Headers are hand-written and loose ("**Target model:** Fable/Opus, fresh",
+        "**Effort:** CLI default", "**Workspace:** D:\Skunkworks\x (main is at ...)"),
+        so parsing is lenient: the first model or effort word named wins.
+
+        Kind comes from the folder: a file under a 'handoffs' directory is a
+        pipeline relay, anything else is an ad-hoc spawn.
+
+        Handoffs: WorkDir is rocky, Window is the slug, unattended only for the
+        forward authoring phases (brainstorm, plan, implement), effort high for
+        brainstorm and plan unless the header says otherwise.
+
+        Spawns: attended unless Mode starts with 'unattended'. Attended spawns run
+        from rocky for its curated permissions. Unattended ones run from the
+        kickoff's Workspace when it is trusted (rocky or under D:\Skunkworks), else
+        from rocky. Window is agent-relay.
+
+        Attended or not, the session launches in a permission mode (auto by
+        default). A header cannot turn permission checks off.
+
+        With no -Path, lists every kickoff in rocky state\spawns and state\handoffs.
+    .PARAMETER Path
+        Kickoff .md file(s). Accepts pipeline input from Get-ChildItem.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(ValueFromPipeline, ValueFromPipelineByPropertyName)][Alias('FullName')][string[]]$Path
+    )
+
+    begin {
+        $listAll = -not $PSBoundParameters.ContainsKey('Path') -and -not $MyInvocation.ExpectingInput
+    }
+
+    process {
+        $files = $Path
+        if ($listAll) {
+            $files = @('spawns', 'handoffs') |
+                ForEach-Object { Join-Path $script:AssistantRoot "state\$_" } |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
+                ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter *.md -File } |
+                ForEach-Object FullName
+        }
+
+        foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                Write-Error "Kickoff not found: $file"
+                continue
+            }
+
+            $resolved = (Resolve-Path -LiteralPath $file).Path
+            $lines = @(Get-Content -LiteralPath $resolved -TotalCount 40)
+            $slug = [System.IO.Path]::GetFileNameWithoutExtension($resolved)
+            $parent = Split-Path -Leaf (Split-Path -Parent $resolved)
+            $kind = if ($parent -ieq 'handoffs') { 'Handoff' } else { 'Spawn' }
+
+            $title = $slug
+            $heading = $lines | Where-Object { $_.StartsWith('# ') } | Select-Object -First 1
+            if ($heading -and $heading -match '^#\s*(?:Spawn:|Handoff:)?\s*(.+)$') {
+                $title = $Matches[1].Trim()
+            }
+
+            $model = 'opus'
+            $modelText = Get-KickoffHeader -Lines $lines -Name 'Target model'
+            if ($modelText -and $modelText -match '\b(fable|opus|sonnet|haiku)\b') {
+                $model = $Matches[1].ToLowerInvariant()
+            }
+
+            $effort = $null
+            $effortText = Get-KickoffHeader -Lines $lines -Name 'Effort'
+            if ($effortText -and $effortText -match '\b(low|medium|high|xhigh)\b') {
+                $effort = $Matches[1].ToLowerInvariant()
+            }
+
+            $phase = $null
+            $workDir = $script:AssistantRoot
+            $window = 'agent-relay'
+            if ($kind -eq 'Handoff') {
+                $index = $slug.LastIndexOf('--')
+                if ($index -ge 0) {
+                    $phase = $slug.Substring($index + 2).ToLowerInvariant()
+                }
+
+                $attended = -not ($phase -and $script:AutoSpawnPhases -contains $phase)
+                $window = $slug
+                if (-not $effort -and $phase -and $script:HighEffortPhases -contains $phase) {
+                    $effort = 'high'
+                }
+            } else {
+                $modeText = Get-KickoffHeader -Lines $lines -Name 'Mode'
+                $attended = -not ($modeText -and $modeText.TrimStart() -match '^unattended')
+
+                $workspaceText = Get-KickoffHeader -Lines $lines -Name 'Workspace'
+                if (-not $attended -and $workspaceText -and $workspaceText.Trim() -match '^[A-Za-z]:\\[^\s(]+') {
+                    $workspace = $Matches[0].TrimEnd('.', ',', ';', ')')
+                    if (Test-TrustedWorkDir -Path $workspace) {
+                        $workDir = $workspace
+                    }
+                }
+            }
+
+            [pscustomobject]@{
+                Path = $resolved
+                Slug = $slug
+                Kind = $kind
+                Title = $title
+                Model = $model
+                Effort = $effort
+                Attended = $attended
+                WorkDir = $workDir
+                Window = $window
+                Phase = $phase
+            }
+        }
+    }
+}
+
 # psmux namespace and session that MARVIN and its spawned windows share. Must match
 # the Marvin module's Start-MarvinSession -Psmux, or spawns land in a server nobody
 # is attached to.
@@ -100,22 +262,27 @@ function Start-AgentSession {
         - wt: a new tab in the named Windows Terminal window, as before.
         'auto' picks psmux only when this process is itself running inside psmux AND
         MARVIN's namespaced session exists; otherwise wt.
+
+        Only HandoffFile is required. Every launch setting defaults to what the
+        kickoff's header implies (see Get-AgentKickoff); pass a parameter only to
+        override it for this one launch.
     .PARAMETER HandoffFile
         Absolute path to the kickoff .md the new session reads. Must exist.
     .PARAMETER Model
-        Target model tier: opus, sonnet, fable, or haiku.
+        Target model tier: opus, sonnet, fable, or haiku. Default: the header.
     .PARAMETER WorkDir
-        Absolute path to launch in. Must exist.
+        Absolute path to launch in. Must exist. Default: the launch policy.
     .PARAMETER Effort
-        Reasoning effort for the session: low, medium, high, or xhigh. Omit to leave
-        the CLI default in place. Independent of Model - Model sets the capability
+        Reasoning effort for the session: low, medium, high, or xhigh. Default: the
+        header, else the CLI default. Independent of Model - Model sets the capability
         ceiling, Effort sets how much reasoning is spent under it.
         'max' is deliberately NOT accepted here: it is an in-session escalation, made
         by someone watching the work, not a level chosen blind at launch time.
     .PARAMETER Title
         Tab title / psmux window name. Defaults to the handoff file's base name.
     .PARAMETER Window
-        Named Windows Terminal window (wt backend). Defaults to agent-relay.
+        Named Windows Terminal window (wt backend). Default: the slug for a handoff, agent-relay
+        for a spawn.
     .PARAMETER Backend
         auto (default), psmux, or wt.
     .PARAMETER Namespace
@@ -156,11 +323,11 @@ function Start-AgentSession {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$HandoffFile,
-        [Parameter(Mandatory)][ValidateSet('opus', 'sonnet', 'fable', 'haiku')][string]$Model,
-        [Parameter(Mandatory)][string]$WorkDir,
+        [Parameter(Mandatory, Position = 0)][string]$HandoffFile,
+        [ValidateSet('opus', 'sonnet', 'fable', 'haiku')][string]$Model,
+        [string]$WorkDir,
         [string]$Title,
-        [string]$Window = 'agent-relay',
+        [string]$Window,
         [ValidateSet('auto', 'psmux', 'wt')][string]$Backend = 'auto',
         [string]$Namespace = $script:PsmuxNamespace,
         [string]$Session = $script:PsmuxSession,
@@ -178,6 +345,22 @@ function Start-AgentSession {
     if (-not (Test-Path -LiteralPath $HandoffFile -PathType Leaf)) {
         throw "HandoffFile not found: $HandoffFile"
     }
+
+    # Header-driven defaults; anything passed explicitly wins.
+    $kickoff = Get-AgentKickoff -Path $HandoffFile
+    if (-not $PSBoundParameters.ContainsKey('Model')) {
+        $Model = $kickoff.Model
+    }
+    if (-not $PSBoundParameters.ContainsKey('WorkDir')) {
+        $WorkDir = $kickoff.WorkDir
+    }
+    if (-not $PSBoundParameters.ContainsKey('Window')) {
+        $Window = $kickoff.Window
+    }
+    if (-not $PSBoundParameters.ContainsKey('Effort') -and $kickoff.Effort) {
+        $Effort = $kickoff.Effort
+    }
+
     if (-not (Test-Path -LiteralPath $WorkDir -PathType Container)) {
         throw "WorkDir not found: $WorkDir"
     }
@@ -574,4 +757,4 @@ function Select-PaneContent {
 }
 
 Set-Alias -Name spawn -Value Start-AgentSession
-Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText') -Alias 'spawn'
+Export-ModuleMember -Function @('Start-AgentSession', 'Get-AgentKickoff', 'Get-AgentWindow', 'Get-AgentPane', 'Close-AgentWindow', 'Test-AgentWorkDirTrust', 'Get-AgentPaneText') -Alias 'spawn'

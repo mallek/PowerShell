@@ -10,9 +10,31 @@ This repo is the full contents of `Documents\PowerShell` — clone it there and 
 
 ```powershell
 git clone git@github.com:mallek/PowerShell.git $HOME\Documents\PowerShell
+pwsh -NoProfile -File $HOME\Documents\PowerShell\Setup.ps1 -Role desktop
 ```
 
-Open a new PowerShell 7 session and enjoy. The profile loads automatically.
+Roles are `desktop`, `work` and `cabinet`. Open a new PowerShell 7 session and the
+profile loads automatically.
+
+### Moving a checkout from before the catalog
+
+Do not `git pull` it. A DLL in use stops git from clearing the old folders, and git still
+reports success. This script handles that, tags the old commit `pre-catalog`, and runs Setup:
+
+```powershell
+cd (Split-Path $PROFILE)
+git fetch
+git show origin/master:Move-ToCatalog.ps1 | Set-Content $env:TEMP\Move-ToCatalog.ps1
+pwsh -NoProfile -File $env:TEMP\Move-ToCatalog.ps1 -Role work
+```
+
+To go back, or to check out any older commit, remove the links first. Git cannot replace
+them itself and leaves the checkout half moved:
+
+```powershell
+pwsh -NoProfile -File .\Setup.ps1 -Unlink
+git reset --hard pre-catalog
+```
 
 ## Prerequisites
 
@@ -28,9 +50,60 @@ These are referenced by the profile; install whatever you use:
 | Path | What |
 |------|------|
 | `Microsoft.PowerShell_profile.ps1` | The profile — path, modules, prompt, aliases, Docker/Tapestry WSL forwarding |
-| `Modules/` | Vendored modules (PSColor, Write-Ascii, StreamUtils, StringUtils, Profile, Rocky, posh-git, PSFzf) — frozen at known-good versions |
+| `Available/` | Every module, vendored at known-good versions. Having one here does not turn it on |
+| `Modules/` | Not tracked. Links to the modules this machine has enabled |
+| `modules.json` | Which roles get each module by default, and whether it loads at startup or on demand |
+| `Core/` | The module manager and per-machine config reader |
+| `Setup.ps1` | Gives a machine its role |
 | `Scripts/` | Dot-sourced at startup: Banner (system info), Get-DiskFree, Get-Hosts, git aliases, `sudo`/`touch` helpers |
 | `Logos/` | ASCII art used by `Banner.ps1` |
+
+## Modules
+
+```powershell
+Get-ProfileModule              # what is on here, and why
+Enable-ProfileModule PSColor   # on for this machine, whatever its role says
+Disable-ProfileModule Pester   # off for this machine
+Set-ProfileMachine work        # change the role
+```
+
+A disabled module is not in `Modules/` at all, so PowerShell cannot autoload it. A shell
+that already loaded it keeps it until it closes.
+
+To add a module, put it in `Available/<Name>/` and give it an entry in `modules.json`.
+
+### Per-machine config
+
+`~\.config\powershell\machine.json` is in no repo. The commands above write the first
+three keys. `settings` holds paths that differ between machines:
+
+```json
+{
+  "role": "desktop",
+  "enable": ["PSColor"],
+  "disable": [],
+  "settings": {
+    "Spawn": { "assistantRoot": "C:\\Users\\me\\assistant", "trustedRoots": ["D:\\code"] },
+    "Dispatch": { "root": "C:\\Users\\me\\marvin\\state\\dispatcher" }
+  }
+}
+```
+
+`assistantRoot` defaults to `~\rocky`, `trustedRoots` to that plus `D:\Skunkworks`, and
+Dispatch's `root` to `~\marvin\state\dispatcher`. Setting `trustedRoots` replaces the
+whole list. Setting names are case sensitive.
+
+There is no setting that turns permission checks off. Spawn launches every session with
+`--permission-mode` (auto by default) on every machine.
+
+Anything else for one machine goes in `profile.local.ps1` beside that file. The profile
+runs it last.
+
+### Tests
+
+```powershell
+pwsh -NoProfile -Command "Import-Module .\Available\Pester; Invoke-Pester Core, Available\Spawn, Available\OpEnv, Available\DeepClaude, Available\Dispatch, Available\Marvin, Available\NightlyClose"
+```
 
 ## Notes
 
@@ -39,5 +112,5 @@ These are referenced by the profile; install whatever you use:
   where modules went missing.
 - `Banner.ps1` and the prompt degrade gracefully (no errors) in non-interactive,
   redirected, or headless hosts.
-- The expected-module loop in the profile **warns** if a module goes missing instead of
+- The profile **warns** if an enabled module is missing or fails to load instead of
   silently swallowing it.

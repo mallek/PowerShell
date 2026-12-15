@@ -1,6 +1,19 @@
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module (Join-Path $here 'Spawn.psd1') -Force
 
+BeforeAll {
+    # Pester can only mock a command that exists; psmux is not installed everywhere.
+    $script:stubbedPsmux = -not (Get-Command psmux -ErrorAction SilentlyContinue)
+    if ($script:stubbedPsmux) {
+        function global:psmux { throw 'psmux stub: mock this in the test' }
+    }
+}
+AfterAll {
+    if ($script:stubbedPsmux) {
+        Remove-Item function:global:psmux -ErrorAction SilentlyContinue
+    }
+}
+
 Describe 'Start-AgentSession' {
     BeforeAll {
         $script:savedTmux = $env:TMUX
@@ -427,5 +440,164 @@ Describe 'Select-PaneContent' {
             $pane = @(' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel')
             (Select-PaneContent -Text $pane -Lines 3) -join "`n" | Should -Match 'Yes, I trust this folder'
         }
+    }
+}
+
+Describe 'Get-AgentKickoff and header-driven launches' {
+    BeforeAll {
+        $script:root = Join-Path $TestDrive 'rocky'
+        $script:skunk = Join-Path $TestDrive 'Skunkworks'
+        $script:repo = Join-Path $script:skunk 'repo'
+        $script:spawns = Join-Path $script:root 'state\spawns'
+        $script:handoffs = Join-Path $script:root 'state\handoffs'
+        foreach ($dir in @($script:spawns, $script:handoffs, $script:repo)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $script:untrusted = Join-Path $TestDrive 'elsewhere'
+        New-Item -ItemType Directory -Path $script:untrusted -Force | Out-Null
+
+        $script:savedRoot = InModuleScope Spawn { $script:AssistantRoot }
+        $script:savedTrusted = InModuleScope Spawn { $script:TrustedRoots }
+        InModuleScope Spawn -Parameters @{ Root = $script:root; Skunk = $script:skunk } {
+            param($Root, $Skunk)
+            $script:AssistantRoot = $Root
+            $script:TrustedRoots = @($Root, $Skunk)
+        }
+
+        function New-Kickoff([string]$Dir, [string]$Name, [string[]]$Body) {
+            $path = Join-Path $Dir "$Name.md"
+            Set-Content -LiteralPath $path -Value $Body
+            return $path
+        }
+    }
+
+    AfterAll {
+        InModuleScope Spawn -Parameters @{ Root = $script:savedRoot; Trusted = $script:savedTrusted } {
+            param($Root, $Trusted)
+            $script:AssistantRoot = $Root
+            $script:TrustedRoots = $Trusted
+        }
+    }
+
+    BeforeEach {
+        # These folders are temporary; Claude's own trust check has its own tests.
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
+    }
+
+    It 'treats a spawn with no Mode as attended, from rocky, on opus' {
+        $f = New-Kickoff $script:spawns 'plain' @('# Spawn: Plain thing', '', '- **Workspace:** C:\nowhere')
+        $k = Get-AgentKickoff -Path $f
+        $k.Kind | Should -Be 'Spawn'
+        $k.Title | Should -Be 'Plain thing'
+        $k.Model | Should -Be 'opus'
+        $k.Effort | Should -BeNullOrEmpty
+        $k.Attended | Should -BeTrue
+        $k.WorkDir | Should -Be $script:root
+        $k.Window | Should -Be 'agent-relay'
+    }
+
+    It 'runs an attended spawn from rocky even when its workspace is trusted' {
+        $f = New-Kickoff $script:spawns 'att' @('# x', "- **Mode:** attended - Travis drives", "- **Workspace:** $script:repo")
+        (Get-AgentKickoff -Path $f).WorkDir | Should -Be $script:root
+    }
+
+    It 'runs an unattended spawn from its trusted workspace' {
+        $f = New-Kickoff $script:spawns 'una' @('# x', '- **Mode:** unattended - do the work', "- **Workspace:** $script:repo (read its CLAUDE.md first)")
+        $k = Get-AgentKickoff -Path $f
+        $k.Attended | Should -BeFalse
+        $k.WorkDir | Should -Be $script:repo
+    }
+
+    It 'falls back to rocky when an unattended workspace is not trusted' {
+        $f = New-Kickoff $script:spawns 'unt' @('# x', '- **Mode:** unattended', "- **Workspace:** $script:untrusted")
+        (Get-AgentKickoff -Path $f).WorkDir | Should -Be $script:root
+    }
+
+    It 'reads loose headers: first model named wins, CLI default effort is none' {
+        $f = New-Kickoff $script:spawns 'loose' @('# x', '**Target model:** Fable/Opus, fresh and closed-book', '**Effort:** CLI default')
+        $k = Get-AgentKickoff -Path $f
+        $k.Model | Should -Be 'fable'
+        $k.Effort | Should -BeNullOrEmpty
+    }
+
+    It 'launches forward handoff phases unattended from rocky, high effort, window = slug' {
+        $f = New-Kickoff $script:handoffs 'topic--plan' @('# Handoff: topic -> plan', '- **Target model:** sonnet', "- **Workspace:** $script:repo")
+        $k = Get-AgentKickoff -Path $f
+        $k.Kind | Should -Be 'Handoff'
+        $k.Phase | Should -Be 'plan'
+        $k.Model | Should -Be 'sonnet'
+        $k.Effort | Should -Be 'high'
+        $k.Attended | Should -BeFalse
+        $k.WorkDir | Should -Be $script:root
+        $k.Window | Should -Be 'topic--plan'
+    }
+
+    It 'keeps a human on ship handoffs and adds no effort' {
+        $f = New-Kickoff $script:handoffs 'topic--ship' @('# Handoff: topic -> ship', '- **Target model:** opus')
+        $k = Get-AgentKickoff -Path $f
+        $k.Attended | Should -BeTrue
+        $k.Effort | Should -BeNullOrEmpty
+    }
+
+    It 'lets an explicit effort header beat the phase default' {
+        $f = New-Kickoff $script:handoffs 'topic2--brainstorm' @('# x', '- **Effort:** xhigh')
+        (Get-AgentKickoff -Path $f).Effort | Should -Be 'xhigh'
+    }
+
+    It 'lists every kickoff in both rocky folders when given no path' {
+        $all = @(Get-AgentKickoff)
+        $all.Count | Should -BeGreaterThan 0
+        ($all | Where-Object Kind -eq 'Handoff').Count | Should -BeGreaterThan 0
+        ($all | Where-Object Kind -eq 'Spawn').Count | Should -BeGreaterThan 0
+    }
+
+    It 'accepts Get-ChildItem pipeline input' {
+        $all = @(Get-ChildItem -LiteralPath $script:handoffs -Filter *.md | Get-AgentKickoff)
+        $all | ForEach-Object { $_.Kind | Should -Be 'Handoff' }
+    }
+
+    It 'launches from the header alone' {
+        $f = New-Kickoff $script:handoffs 'solo--implement' @('# x', '- **Target model:** sonnet')
+        $out = Start-AgentSession $f -DryRun
+        $out | Should -Match 'wt\.exe -w solo--implement new-tab'
+        $out | Should -Match 'claude --model sonnet'
+        $out | Should -Match '--permission-mode auto'
+        $out | Should -Not -Match '--dangerously-skip-permissions'
+        $out | Should -Not -Match '--effort'
+    }
+
+    It 'never turns permission checks off, whatever the header or the switch says' {
+        $f = New-Kickoff $script:spawns 'gate' @('# x', '- **Mode:** unattended', '- **Target model:** sonnet')
+        $k = Get-AgentKickoff -Path $f
+        $k.Attended | Should -BeFalse
+        $k.PSObject.Properties.Name | Should -Not -Contain 'SkipPermissions'
+        Start-AgentSession $f -DryRun | Should -Not -Match '--dangerously-skip-permissions'
+        $out = Start-AgentSession $f -SkipPermissions -DryRun -WarningAction SilentlyContinue
+        $out | Should -Match '--permission-mode auto'
+        $out | Should -Not -Match '--dangerously-skip-permissions'
+    }
+
+    It 'lets explicit parameters override the header' {
+        $f = New-Kickoff $script:handoffs 'over--plan' @('# x', '- **Target model:** sonnet')
+        $out = Start-AgentSession -HandoffFile $f -Model opus -Effort low -Window 'w' -PermissionMode plan -DryRun
+        $out | Should -Match 'wt\.exe -w w new-tab'
+        $out | Should -Match 'claude --model opus --effort low'
+        $out | Should -Match '--permission-mode plan'
+        $out | Should -Not -Match '--dangerously-skip-permissions'
+    }
+
+    It 'uses the header and the psmux backend together' {
+        $f = New-Kickoff $script:spawns 'both' @('# x', '- **Target model:** opus', '- **Effort:** high')
+        $out = Start-AgentSession $f -Backend psmux -DryRun
+        $out | Should -Match 'new-window'
+        $out | Should -Match 'claude --model opus --effort high'
+    }
+}
+
+Describe 'Spawn module surface' {
+    It 'exports both sides' {
+        (Get-Command -Module Spawn -CommandType Function).Name | Sort-Object | Should -Be @(
+            'Close-AgentWindow', 'Get-AgentKickoff', 'Get-AgentPane', 'Get-AgentPaneText',
+            'Get-AgentWindow', 'Start-AgentSession', 'Test-AgentWorkDirTrust')
     }
 }
