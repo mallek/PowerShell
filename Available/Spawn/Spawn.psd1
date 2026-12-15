@@ -17,6 +17,7 @@
             ReleaseNotes = @'
 Version 1.10.0
 - Get-AgentKickoffPalette: every kickoff and handoff as a Command Palette list. The Rocky and Marvin modules' palette.json files use it.
+- Kickoff and settings paths are quoted properly: a file name with an apostrophe used to open a tab with a parse error, and one with a ; could run code.
 
 Version 1.9.0
 - One Spawn again, second time: the desktop and work lines both shipped a 1.8.0 and are merged here. The same behavior on every machine.

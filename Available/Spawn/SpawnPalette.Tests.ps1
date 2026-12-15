@@ -69,3 +69,35 @@ Describe 'Get-AgentKickoffPalette' {
         $p.items[0].run | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Start-AgentSession quoting' {
+    BeforeEach {
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid())
+        New-Item -ItemType Directory -Path $script:root | Out-Null
+        Set-Root $script:root
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
+        function Get-ClaudeCall([string]$Line) {
+            $child = $Line.Substring($Line.IndexOf('-Command "') + 10).TrimEnd('"')
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($child, [ref]$null, [ref]$errors)
+            $errors | Should -BeNullOrEmpty
+            $last = $ast.EndBlock.Statements[-1].PipelineElements[0]
+            $last.GetCommandName() | Should -Be 'claude'
+            return $last
+        }
+    }
+    It 'hands claude the whole prompt as one argument for a file named <Name>' -TestCases @(
+        @{ Name = "it's" }, @{ Name = "x'; Write-Host PWNED; '" }, @{ Name = "curly$([char]0x2019)quote" }
+    ) {
+        $path = New-Kickoff 'spawns' $Name '# Q'
+        $call = Get-ClaudeCall (Start-AgentSession -HandoffFile $path -WorkDir $script:root -DryRun)
+        $call.CommandElements[-1].Value | Should -Be "Read $path and do what it says."
+    }
+    It 'quotes a settings path with an apostrophe' {
+        $path = New-Kickoff 'spawns' 'plain' '# Q'
+        $settings = Join-Path $script:root "it's.json"
+        Set-Content -LiteralPath $settings '{}'
+        $call = Get-ClaudeCall (Start-AgentSession -HandoffFile $path -WorkDir $script:root -Settings $settings -DryRun)
+        $call.CommandElements.Value | Should -Contain $settings
+    }
+}

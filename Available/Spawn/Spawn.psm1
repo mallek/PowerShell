@@ -540,14 +540,14 @@ function Start-AgentSession {
     }
     $claude += " --permission-mode $PermissionMode"
     if ($Settings) {
-        $claude += " --settings '$resolvedSettings'"
+        $claude += " --settings $(ConvertTo-QuotedLiteral $resolvedSettings)"
     }
     if (-not $NoRemoteControl) {
         # The flag's name value is optional and the prompt is positional, so an
         # unnamed --remote-control would swallow the prompt as its name.
         $claude += " --remote-control $safeName"
     }
-    $claude += " '$prompt'"
+    $claude += " $(ConvertTo-QuotedLiteral $prompt)"
 
     # Base64/UTF-16LE so no separator, quote, or space in the command can be
     # reinterpreted by wt.exe's parser or by psmux's argv handling.
