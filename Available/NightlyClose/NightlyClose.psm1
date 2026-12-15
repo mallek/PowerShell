@@ -1,9 +1,19 @@
+. "$PSScriptRoot\..\..\Core\MachineConfig.ps1"
+
 $script:DefaultHome = Join-Path $HOME 'marvin'
 $script:ProjectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
 $script:SkillDir = Join-Path $env:USERPROFILE '.claude\skills\nightly-close'
 $script:TaskName = 'marvin-nightly-close'
-$script:GitHubOwner = 'drivevelocity'
-$script:DefaultJiraSite = 'https://drivecentric.atlassian.net'
+# Whose GitHub, which Jira site and which Jira project the close reports on. They
+# name an employer, so they come from machine.json (settings.NightlyClose) and are
+# not written in this repo. Without one, that source is reported as not read.
+$script:GitHubOwner = Get-MachineSetting -Module NightlyClose -Name gitHubOwner
+$script:DefaultJiraSite = Get-MachineSetting -Module NightlyClose -Name jiraSite
+$script:JiraProject = Get-MachineSetting -Module NightlyClose -Name jiraProject
+if ($script:JiraProject -and $script:JiraProject -notmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+    Write-Warning "Ignoring settings.NightlyClose.jiraProject '$($script:JiraProject)': not a Jira project key."
+    $script:JiraProject = $null
+}
 $script:CatchUpDays = 7
 $script:MaxDatesPerRun = 3
 $script:ActiveMinutes = 30
@@ -572,6 +582,10 @@ function Get-NightlyCloseJira {
     if (-not $site) {
         $site = $script:DefaultJiraSite
     }
+    if (-not $site) {
+        $result.Note = 'Jira was NOT read: no Jira site. Set ATLASSIAN_SITE in .env or settings.NightlyClose.jiraSite in machine.json.'
+        return $result
+    }
     if (-not $token -or -not $user) {
         $result.Note = 'Jira was NOT read: ATLASSIAN_USER or ATLASSIAN_API_TOKEN is missing from .env.'
         return $result
@@ -582,7 +596,11 @@ function Get-NightlyCloseJira {
         Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(('{0}:{1}' -f $user, $token)))
         Accept = 'application/json'
     }
-    $jql = 'status changed DURING ("{0} 00:00","{0} 23:59") AND (project = VV OR assignee = currentUser() OR reporter = currentUser()) ORDER BY key ASC' -f $Window.Date
+    $scope = 'assignee = currentUser() OR reporter = currentUser()'
+    if ($script:JiraProject) {
+        $scope = "project = $($script:JiraProject) OR $scope"
+    }
+    $jql = 'status changed DURING ("{0} 00:00","{0} 23:59") AND ({1}) ORDER BY key ASC' -f $Window.Date, $scope
     $pageToken = $null
     try {
         for ($page = 0; $page -lt 4; $page++) {
@@ -630,6 +648,10 @@ function Get-NightlyCloseGitHub {
     param([Parameter(Mandatory)]$Window)
 
     $result = [pscustomobject]@{ Lines = [Collections.Generic.List[string]]::new(); Count = 0; Note = $null }
+    if (-not $script:GitHubOwner) {
+        $result.Note = 'GitHub was NOT read: no settings.NightlyClose.gitHubOwner in machine.json.'
+        return $result
+    }
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
         $result.Note = 'GitHub was NOT read: gh is not on PATH.'
         return $result
@@ -744,9 +766,9 @@ function New-NightlyCloseEvidence {
     [void]$text.AppendLine()
     [void]$text.AppendLine('## What was and was not read')
     [void]$text.AppendLine(('- Claude Code transcripts under `{0}`: {1} session(s) with a prompt typed by Travis in the window. Side-project folders are left out. Only prompts, the last thing the session said before the next prompt, and tool calls that change something are kept; tool output is not.' -f $ProjectsRoot, $sessions.Count))
-    [void]$text.AppendLine(('- Jira: {0}' -f $(if ($jira.Note) { $jira.Note } else { "$($jira.Moves) status move(s), $($jira.ByTravis) made by Travis (VV project, plus cards Travis is assigned to or reported)." })))
+    [void]$text.AppendLine(('- Jira: {0}' -f $(if ($jira.Note) { $jira.Note } else { "$($jira.Moves) status move(s), $($jira.ByTravis) made by Travis ($(if ($script:JiraProject) { "$($script:JiraProject) project, plus cards" } else { 'cards' }) Travis is assigned to or reported)." })))
     [void]$text.AppendLine(('- GitHub: {0}' -f $(if ($github.Note) { $github.Note } else { "$($github.Count) pull request(s) in $($script:GitHubOwner). The search goes by last update, so a pull request touched again after this date does not show." })))
-    [void]$text.AppendLine('- NOT read: Slack, email, calendar, Release Manager, Octopus, Phalanx, the memory server. A release shows only through a Jira status move or a session that ran it.')
+    [void]$text.AppendLine('- NOT read: Slack, email, calendar, release and deployment tools, test environments, the memory server. A release shows only through a Jira status move or a session that ran it.')
     [void]$text.AppendLine()
     [void]$text.AppendLine('## Jira status moves')
     if ($jira.Lines.Count -eq 0) {

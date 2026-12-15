@@ -10,17 +10,17 @@ Describe 'Get-NightlyCloseLogState' {
 Describe 'Merge-NightlyCloseLog' {
     BeforeAll {
         $script:summary = "## Summary`nA day.`n`n## Open Threads`n- one`n`n## Next Actions`n- two"
-        $script:evidence = "- VV-1 (thing) moved to Done [Jira]`n- Not read: Slack"
+        $script:evidence = "- ABC-1 (thing) moved to Done [Jira]`n- Not read: Slack"
     }
 
     It 'builds a whole file when there is none' {
         $result = Merge-NightlyCloseLog -Original '' -Date '2026-12-10' -Summary $script:summary -Evidence $script:evidence -Stamp '23:04'
-        $result | Should -Match '(?s)^# Session Log: 2026-12-10\n\n## Summary\nA day\..*\n---\n\n## Detail\n\n## Update: nightly close \(written 23:04 MT, unattended\)\n- VV-1 \(thing\)'
+        $result | Should -Match '(?s)^# Session Log: 2026-12-10\n\n## Summary\nA day\..*\n---\n\n## Detail\n\n## Update: nightly close \(written 23:04 MT, unattended\)\n- ABC-1 \(thing\)'
         $result.EndsWith("- Not read: Slack`n") | Should -BeTrue
     }
 
     It 'puts a raw log under Detail and keeps every line of it' {
-        $original = "# Session Log: 2026-12-10`n`n(Remote session.)`n`n## Finished: a (10:00)`n- did a`n- card VV-9`n"
+        $original = "# Session Log: 2026-12-10`n`n(Remote session.)`n`n## Finished: a (10:00)`n- did a`n- card ABC-9`n"
         $result = Merge-NightlyCloseLog -Original $original -Date '2026-12-10' -Summary $script:summary -Evidence $script:evidence -Stamp '23:04'
         Test-NightlyCloseLinesKept -Original $original -Result $result | Should -BeTrue
         $result.IndexOf('## Summary') | Should -BeLessThan $result.IndexOf('## Detail')
@@ -61,10 +61,10 @@ Describe 'Test-NightlyCloseLinesKept' {
 Describe 'Add-NightlyCloseDrift' {
     It 'inserts one paragraph under the title and leaves the rest alone' {
         $current = "# Current State`n`nLast updated: 2026-12-07.`n`n## Active Priorities`n- x`n"
-        $result = Add-NightlyCloseDrift -Current $current -Date '2026-12-14' -Stamp '23:04' -Paragraph "VV-1 (thing):`n Dev Review -> Done"
+        $result = Add-NightlyCloseDrift -Current $current -Date '2026-12-14' -Stamp '23:04' -Paragraph "ABC-1 (thing):`n Dev Review -> Done"
         $lines = $result -split "`n"
         $lines[0] | Should -Be '# Current State'
-        $lines[2] | Should -Be 'Nightly close 2026-12-14, written 23:04 MT (unattended; evidence only, nothing below was rewritten): VV-1 (thing): Dev Review -> Done'
+        $lines[2] | Should -Be 'Nightly close 2026-12-14, written 23:04 MT (unattended; evidence only, nothing below was rewritten): ABC-1 (thing): Dev Review -> Done'
         $lines[4] | Should -Be 'Last updated: 2026-12-07.'
         $result.EndsWith("## Active Priorities`n- x`n") | Should -BeTrue
     }
@@ -102,8 +102,8 @@ Describe 'Transcript reading' {
         $script:file = Join-Path $TestDrive 'abcdef12-0000-0000-0000-000000000000.jsonl'
         $rows = @(
             '{"type":"ai-title","aiTitle":"Fixing the thing","sessionId":"abcdef12"}'
-            '{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"<system-reminder>ignore me</system-reminder>please   fix\nVV-1"},"timestamp":"2026-12-10T17:00:00.000Z","origin":{"kind":"human"},"cwd":"C:\\Users\\travishaley\\marvin"}'
-            '{"parentUuid":"a","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Looking."},{"type":"tool_use","name":"Bash","input":{"command":"git commit -m x"}},{"type":"tool_use","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\a.txt"}}]},"timestamp":"2026-12-10T17:01:00.000Z","cwd":"C:\\Users\\travishaley\\marvin"}'
+            '{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"<system-reminder>ignore me</system-reminder>please   fix\nABC-1"},"timestamp":"2026-12-10T17:00:00.000Z","origin":{"kind":"human"},"cwd":"C:\\Users\\me\\marvin"}'
+            '{"parentUuid":"a","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Looking."},{"type":"tool_use","name":"Bash","input":{"command":"git commit -m x"}},{"type":"tool_use","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\a.txt"}}]},"timestamp":"2026-12-10T17:01:00.000Z","cwd":"C:\\Users\\me\\marvin"}'
             '{"parentUuid":"b","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done, committed."}]},"timestamp":"2026-12-10T17:02:00.000Z"}'
             '{"parentUuid":"c","isSidechain":true,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"subagent chatter"}]},"timestamp":"2026-12-10T17:03:00.000Z"}'
             '{"parentUuid":"d","isSidechain":false,"type":"user","message":{"role":"user","content":"<command-message>x</command-message><command-name>/end</command-name>"},"timestamp":"2026-12-10T18:00:00.000Z","origin":{"kind":"human"}}'
@@ -120,9 +120,9 @@ Describe 'Transcript reading' {
             $session.Title | Should -Be 'Fixing the thing'
             $session.Prompts | Should -Be 2
             $prompts = @($session.Events | Where-Object { $_.Kind -eq 'prompt' })
-            $prompts[0].Text | Should -Be 'please fix VV-1'
+            $prompts[0].Text | Should -Be 'please fix ABC-1'
             $prompts[1].Text | Should -Be '/end'
-            $session.Cwd | Should -Be 'C:\Users\travishaley\marvin'
+            $session.Cwd | Should -Be 'C:\Users\me\marvin'
         }
     }
 
@@ -134,7 +134,7 @@ Describe 'Transcript reading' {
             $session.Files | Should -Be @('C:\a.txt')
             ($session.Events.Text -join ' ') | Should -Not -Match 'subagent'
             $digest = Format-NightlyCloseSession -Session $session
-            $digest | Should -Match '\*\*Travis:\*\* please fix VV-1'
+            $digest | Should -Match '\*\*Travis:\*\* please fix ABC-1'
             $digest | Should -Match 'session answered: Done, committed\.'
             $digest | Should -Not -Match 'session answered: Looking\.'
             $digest | Should -Match 'action \d\d:\d\d Bash: git commit -m x'
@@ -178,5 +178,61 @@ Describe 'Get-NightlyCloseTargets' {
         $target = @(Get-NightlyCloseTargets -Root $script:root -ProjectsRoot $script:projects -Now ([datetime]'2026-12-14T09:00:00')) | Where-Object { $_.Date -eq '2026-12-13' }
         $target.Mode | Should -Be 'addendum'
         $target.SinceUtc | Should -Be ([datetime]'2026-12-14T05:00:00Z').ToUniversalTime()
+    }
+}
+
+Describe 'Machine settings' {
+    BeforeAll {
+        $script:savedMachineFile = $env:PWSH_MACHINE_FILE
+        $script:probe = Join-Path $TestDrive 'probe.ps1'
+        Set-Content -LiteralPath $script:probe -Value @'
+param($Manifest)
+Import-Module $Manifest
+& (Get-Module NightlyClose) { @($script:GitHubOwner, $script:DefaultJiraSite, $script:JiraProject) -join '|' }
+'@
+        # A child pwsh: the settings are read when the module loads.
+        function Get-Probe {
+            return (pwsh -NoProfile -File $script:probe (Join-Path $PSScriptRoot 'NightlyClose.psd1') 3>$null)
+        }
+    }
+    AfterAll {
+        $env:PWSH_MACHINE_FILE = $script:savedMachineFile
+    }
+
+    It 'names no GitHub owner, Jira site or Jira project without a machine file' {
+        $env:PWSH_MACHINE_FILE = Join-Path $TestDrive 'absent.json'
+        Get-Probe | Should -Be '||'
+    }
+
+    It 'takes them from the machine file' {
+        $env:PWSH_MACHINE_FILE = Join-Path $TestDrive 'machine.json'
+        '{"settings":{"NightlyClose":{"gitHubOwner":"some-org","jiraSite":"https://example.atlassian.net","jiraProject":"ABC"}}}' |
+            Set-Content -LiteralPath $env:PWSH_MACHINE_FILE
+        Get-Probe | Should -Be 'some-org|https://example.atlassian.net|ABC'
+    }
+
+    It 'drops a Jira project that is not a project key' {
+        $env:PWSH_MACHINE_FILE = Join-Path $TestDrive 'bad.json'
+        '{"settings":{"NightlyClose":{"jiraProject":"ABC OR project = XYZ"}}}' | Set-Content -LiteralPath $env:PWSH_MACHINE_FILE
+        $out = @(Get-Probe)
+        $out[-1] | Should -Be '||'
+        ($out -join ' ') | Should -Match 'not a Jira project key'
+    }
+
+    It 'reports GitHub and Jira as not read when nothing names them' {
+        InModuleScope NightlyClose -Parameters @{ Root = (Join-Path $TestDrive 'empty-home') } {
+            param($Root)
+            $owner = $script:GitHubOwner
+            $site = $script:DefaultJiraSite
+            $script:GitHubOwner = $null
+            $script:DefaultJiraSite = $null
+            try {
+                (Get-NightlyCloseGitHub -Window @{}).Note | Should -Match 'GitHub was NOT read: no settings\.NightlyClose\.gitHubOwner'
+                (Get-NightlyCloseJira -Window @{} -Root $Root).Note | Should -Match 'Jira was NOT read: no Jira site'
+            } finally {
+                $script:GitHubOwner = $owner
+                $script:DefaultJiraSite = $site
+            }
+        }
     }
 }

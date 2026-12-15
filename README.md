@@ -75,7 +75,8 @@ To add a module, put it in `Available/<Name>/` and give it an entry in `modules.
 ### Per-machine config
 
 `~\.config\powershell\machine.json` is in no repo. The commands above write the first
-three keys. `settings` holds paths that differ between machines:
+three keys. `settings` holds what differs between machines, and anything that names an
+employer or an account. This repo is public, so those stay out of the modules:
 
 ```json
 {
@@ -84,14 +85,17 @@ three keys. `settings` holds paths that differ between machines:
   "disable": [],
   "settings": {
     "Spawn": { "assistantRoot": "C:\\Users\\me\\assistant", "trustedRoots": ["D:\\code"] },
-    "Dispatch": { "root": "C:\\Users\\me\\marvin\\state\\dispatcher" }
+    "Dispatch": { "root": "C:\\Users\\me\\marvin\\state\\dispatcher" },
+    "NightlyClose": { "gitHubOwner": "some-org", "jiraSite": "https://example.atlassian.net", "jiraProject": "ABC" }
   }
 }
 ```
 
 `assistantRoot` defaults to `~\rocky`, `trustedRoots` to that plus `D:\Skunkworks`, and
 Dispatch's `root` to `~\marvin\state\dispatcher`. Setting `trustedRoots` replaces the
-whole list. Setting names are case sensitive.
+whole list. NightlyClose has no defaults: without `gitHubOwner` it does not read pull
+requests, and without `jiraSite` (or `ATLASSIAN_SITE` in the assistant's `.env`) it does
+not read Jira. Setting names are case sensitive.
 
 There is no setting that turns permission checks off. Spawn launches every session with
 `--permission-mode` (auto by default) on every machine.

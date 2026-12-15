@@ -1,6 +1,6 @@
 @{
     RootModule = 'NightlyClose.psm1'
-    ModuleVersion = '1.0.0'
+    ModuleVersion = '1.0.1'
     GUID = '7d2f6a1e-93b4-4c58-a0e7-5b1c8d4f2a96'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -30,6 +30,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Marvin')
             ReleaseNotes = @'
+Version 1.0.1
+- The GitHub owner, Jira site and Jira project are no longer written in the module. They come from machine.json: settings.NightlyClose.gitHubOwner, jiraSite and jiraProject. ATLASSIAN_SITE in .env still wins for the site. A source that nothing names is reported in the evidence as not read.
+- Home is ~\marvin instead of a hard-coded path. Test fixtures use neutral names.
+
 Version 1.0.0
 - Invoke-NightlyClose: for each day that needs closing (today after 18:00 Mountain, then up to 7 days back, 3 days a run) collect evidence, run Claude read-only (no write tools, no MCP servers), and write the session log, a drift line at the top of state\current.md, proposals in state\nightly-close\pending.md and one commit. Never pushes.
 - New-NightlyCloseEvidence: Claude Code transcripts (prompts Travis typed, what the session answered, tool calls that change something), Jira status moves, pull requests, loops changes, dispatcher log lines and marvin commits, written to logs\nightly-close\<date>.md (git-ignored).
