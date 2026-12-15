@@ -23,14 +23,26 @@ Describe 'Start-AgentSession' {
         $out | Should -Match ([regex]::Escape("Read $script:hf and do what it says."))
     }
 
-    It 'omits skip-permissions by default' {
+    It 'launches in auto permission mode by default' {
         $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out | Should -Match '--permission-mode auto'
         $out | Should -Not -Match '--dangerously-skip-permissions'
     }
 
-    It 'includes skip-permissions when requested' {
-        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -SkipPermissions -DryRun
-        $out | Should -Match '--dangerously-skip-permissions'
+    It 'ignores -SkipPermissions: still auto mode, never the bypass flag, and it warns' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -SkipPermissions -DryRun -WarningVariable warned -WarningAction SilentlyContinue
+        $out | Should -Match '--permission-mode auto'
+        $out | Should -Not -Match '--dangerously-skip-permissions'
+        "$warned" | Should -Match 'deprecated and ignored'
+    }
+
+    It 'passes -PermissionMode through' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -PermissionMode acceptEdits -DryRun
+        $out | Should -Match '--permission-mode acceptEdits'
+    }
+
+    It 'refuses bypassPermissions as a permission mode' {
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -PermissionMode bypassPermissions -DryRun } | Should -Throw
     }
 
     It 'includes remote-control by default, named after the title' {

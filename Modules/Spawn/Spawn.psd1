@@ -1,6 +1,6 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.7.0'
+    ModuleVersion = '1.8.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -15,6 +15,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff', 'psmux')
             ReleaseNotes = @'
+Version 1.8.0
+- Sessions launch with --permission-mode auto. -PermissionMode auto|acceptEdits|manual|dontAsk|plan overrides it; bypassPermissions is not accepted, so this launcher can no longer start a session with permission checks off.
+- -SkipPermissions is deprecated and ignored. It no longer adds --dangerously-skip-permissions; it is still accepted, with a warning, so existing callers (the spawn, handoff and dispatch skills, Marvin's Start-Dispatcher) keep working and get auto mode.
+
 Version 1.6.0
 - Pane mode: -Pane [-PaneTarget marvin] (psmux backend only; throws '-Pane requires -Backend psmux' otherwise, including when auto resolves to wt). Runs split-window -h -d -l 40% -P -F '#{pane_id}' -t <session>:<PaneTarget> instead of new-window, titles the new pane with select-pane -t <id> -T <name>, then re-selects the previously active pane because select-pane -T moves focus. Refuses when the target window already has a pane with that title. -DryRun shows the split-window command followed by '; psmux ... select-pane -t <new-pane-id> -T <name>'. '.{last}' is not used: in psmux 3.3.8 it resolves to the original pane, not the new one.
 - Get-AgentPane [-Window marvin]: lists a window's panes as Id, Title, Command, Active.

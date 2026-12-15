@@ -137,8 +137,14 @@ function Start-AgentSession {
         it starts - including ones Claude names on its own - stays in-process and
         invisible. psmux turns teams on in every pane, which is why the off case has
         to be explicit.
+    .PARAMETER PermissionMode
+        Permission mode for the session, passed as --permission-mode. Defaults to
+        auto. bypassPermissions is deliberately NOT accepted: this launcher never
+        starts a session with permission checks off.
     .PARAMETER SkipPermissions
-        Add --dangerously-skip-permissions (forward authoring phases only).
+        Deprecated and ignored. It used to add --dangerously-skip-permissions; it is
+        still accepted so existing callers keep working, and the session launches in
+        -PermissionMode (auto by default) instead.
     .PARAMETER Settings
         Path to a Claude Code settings file, passed through as --settings. Must exist.
     .PARAMETER NoRemoteControl
@@ -163,6 +169,7 @@ function Start-AgentSession {
         [ValidateSet('low', 'medium', 'high', 'xhigh')][string]$Effort,
         [switch]$Team,
         [string]$Settings,
+        [ValidateSet('auto', 'acceptEdits', 'manual', 'dontAsk', 'plan')][string]$PermissionMode = 'auto',
         [switch]$SkipPermissions,
         [switch]$NoRemoteControl,
         [switch]$DryRun
@@ -248,8 +255,9 @@ function Start-AgentSession {
         }
     }
     if ($SkipPermissions) {
-        $claude += ' --dangerously-skip-permissions'
+        Write-Warning "-SkipPermissions is deprecated and ignored; the session launches with --permission-mode $PermissionMode."
     }
+    $claude += " --permission-mode $PermissionMode"
     if ($Settings) {
         $claude += " --settings '$resolvedSettings'"
     }

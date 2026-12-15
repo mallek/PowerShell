@@ -1,7 +1,7 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.5.0'
-    RequiredModules = @(@{ModuleName='Spawn'; ModuleVersion='1.6.0'})
+    ModuleVersion = '1.5.1'
+    RequiredModules = @(@{ModuleName='Spawn'; ModuleVersion='1.8.0'})
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -16,6 +16,10 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.5.1
+- Start-Dispatcher no longer passes -SkipPermissions. The dispatcher launches in auto permission mode (Spawn 1.8.0's default) with the same draft-only settings file.
+- Requires Spawn 1.8.0.
+
 Version 1.5.0
 - Start-Dispatcher opens the dispatcher as the right-hand 40% pane of window 0 (Spawn's -Pane -PaneTarget marvin), titled 'dispatch'; split-window -d keeps focus on MARVIN's pane. -Window opts back into the separate 'dispatch' window.
 - Start-MarvinSession -Psmux titles window 0's own pane 'marvin' and, after Start-Dispatcher, sets pane-border-status top and pane-border-format ' #{pane_title} ' on window 0 so the borders label both panes. Window 0 prints 'dispatch pane started'.

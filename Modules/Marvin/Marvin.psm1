@@ -244,7 +244,7 @@ function Start-Dispatcher {
         $paneArgs = @{ Pane = $true; PaneTarget = $script:MarvinPsmuxSession }
     }
     Start-AgentSession -HandoffFile "$script:MarvinHome\dispatch\kickoff.md" -Model $Model -Effort $Effort `
-        -WorkDir $script:MarvinHome -Title dispatch -Backend psmux -SkipPermissions `
+        -WorkDir $script:MarvinHome -Title dispatch -Backend psmux `
         -Settings "$script:MarvinHome\dispatch\settings-draft.json" -DryRun:$DryRun @paneArgs
 }
 

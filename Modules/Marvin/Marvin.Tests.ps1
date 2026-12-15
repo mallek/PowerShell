@@ -81,11 +81,12 @@ Describe 'Start-Dispatcher' {
         $out | Should -Match 'select-pane -t \S+ -T dispatch$'
         $out | Should -Not -Match 'new-window'
     }
-    It 'builds a psmux window named dispatch with -Window, sonnet, medium, skip-permissions and the draft-only settings file' {
+    It 'builds a psmux window named dispatch with -Window, sonnet, medium, auto permission mode and the draft-only settings file' {
         $out = Start-Dispatcher -Window -DryRun
         $out | Should -Match 'new-window -d -t marvin: -n dispatch'
         $out | Should -Match 'claude --model sonnet --effort medium'
-        $out | Should -Match '--dangerously-skip-permissions'
+        $out | Should -Match '--permission-mode auto'
+        $out | Should -Not -Match '--dangerously-skip-permissions'
         $out | Should -Match ([regex]::Escape("--settings 'C:\Users\travishaley\marvin\dispatch\settings-draft.json'"))
         $out | Should -Match ([regex]::Escape('marvin\dispatch\kickoff.md and do what it says.'))
     }
