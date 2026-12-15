@@ -2,6 +2,30 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module (Join-Path $here '..\Spawn\Spawn.psd1') -Force
 Import-Module (Join-Path $here 'Marvin.psd1') -Force
 
+BeforeAll {
+    # A stand-in MARVIN home, so the tests run on machines that have none.
+    $script:fixture = Join-Path $TestDrive 'marvin'
+    New-Item -ItemType Directory (Join-Path $script:fixture 'dispatch') -Force | Out-Null
+    Set-Content (Join-Path $script:fixture 'dispatch\kickoff.md') '# dispatch'
+    Set-Content (Join-Path $script:fixture 'dispatch\settings-draft.json') '{}'
+    InModuleScope Marvin -Parameters @{ Fixture = $script:fixture } {
+        param($Fixture)
+        $script:MarvinHome = $Fixture
+    }
+    $script:stubbedPsmux = -not (Get-Command psmux -ErrorAction SilentlyContinue)
+    if ($script:stubbedPsmux) {
+        function global:psmux { throw 'psmux stub: mock this in the test' }
+    }
+}
+AfterAll {
+    InModuleScope Marvin {
+        $script:MarvinHome = Join-Path $env:USERPROFILE 'marvin'
+    }
+    if ($script:stubbedPsmux) {
+        Remove-Item function:global:psmux -ErrorAction SilentlyContinue
+    }
+}
+
 Describe 'Start-MarvinSession -Psmux' {
     It 'includes Start-Dispatcher in the window-0 command by default' {
         Start-MarvinSession -Psmux -DryRun | Should -Match 'Start-Dispatcher'
@@ -15,7 +39,7 @@ Describe 'Start-MarvinSession -Psmux' {
     It 'announces the dispatch window and logs a launch failure to log.md' {
         $out = Start-MarvinSession -Psmux -DryRun
         $out | Should -Match ([regex]::Escape("Write-Host 'dispatch pane started'"))
-        $out | Should -Match ([regex]::Escape("Add-Content -LiteralPath 'C:\Users\travishaley\marvin\state\dispatcher\log.md'"))
+        $out | Should -Match ([regex]::Escape("Add-Content -LiteralPath '$script:fixture\state\dispatcher\log.md'"))
         $out | Should -Match 'dispatcher launch failed'
     }
     It 'titles window 0 marvin and sets pane borders after Start-Dispatcher' {
@@ -67,13 +91,18 @@ Describe 'Start-MarvinSession NODISPATCH marker' {
         Test-Path -LiteralPath $script:marker | Should -BeFalse
     }
     AfterAll {
-        InModuleScope Marvin {
-            $script:MarvinHome = Join-Path $env:USERPROFILE 'marvin'
+        InModuleScope Marvin -Parameters @{ Fixture = $script:fixture } {
+            param($Fixture)
+            $script:MarvinHome = $Fixture
         }
     }
 }
 
 Describe 'Start-Dispatcher' {
+    BeforeEach {
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
+    }
+
     It 'defaults to a right-hand pane of window 0 titled dispatch' {
         $out = Start-Dispatcher -DryRun
         $out | Should -Match 'split-window -h -d -l 40% '
@@ -86,7 +115,7 @@ Describe 'Start-Dispatcher' {
         $out | Should -Match 'new-window -d -t marvin: -n dispatch'
         $out | Should -Match 'claude --model sonnet --effort medium'
         $out | Should -Match '--dangerously-skip-permissions'
-        $out | Should -Match ([regex]::Escape("--settings 'C:\Users\travishaley\marvin\dispatch\settings-draft.json'"))
+        $out | Should -Match ([regex]::Escape("--settings '$script:fixture\dispatch\settings-draft.json'"))
         $out | Should -Match ([regex]::Escape('marvin\dispatch\kickoff.md and do what it says.'))
     }
 }

@@ -444,11 +444,11 @@ Describe 'Get-AgentKickoff and header-driven launches' {
         $script:untrusted = Join-Path $TestDrive 'elsewhere'
         New-Item -ItemType Directory -Path $script:untrusted -Force | Out-Null
 
-        $script:savedRoot = InModuleScope Spawn { $script:RockyRoot }
+        $script:savedRoot = InModuleScope Spawn { $script:AssistantRoot }
         $script:savedTrusted = InModuleScope Spawn { $script:TrustedRoots }
         InModuleScope Spawn -Parameters @{ Root = $script:root; Skunk = $script:skunk } {
             param($Root, $Skunk)
-            $script:RockyRoot = $Root
+            $script:AssistantRoot = $Root
             $script:TrustedRoots = @($Root, $Skunk)
         }
 
@@ -462,7 +462,7 @@ Describe 'Get-AgentKickoff and header-driven launches' {
     AfterAll {
         InModuleScope Spawn -Parameters @{ Root = $script:savedRoot; Trusted = $script:savedTrusted } {
             param($Root, $Trusted)
-            $script:RockyRoot = $Root
+            $script:AssistantRoot = $Root
             $script:TrustedRoots = $Trusted
         }
     }

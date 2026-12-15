@@ -5,11 +5,13 @@
 # session.
 #
 
+. "$PSScriptRoot\..\..\Core\MachineConfig.ps1"
+
 # The launch policy lives here and nowhere else. Skills, the Command Palette
 # extension, and the shell all hand Start-AgentSession a kickoff file and let
 # its header decide model, effort, work dir, window, and permissions.
-$script:RockyRoot = Join-Path $HOME 'rocky'
-$script:TrustedRoots = @($script:RockyRoot, 'D:\Skunkworks')
+$script:AssistantRoot = Get-MachineSetting -Module Spawn -Name assistantRoot -Default (Join-Path $HOME 'rocky')
+$script:TrustedRoots = @(Get-MachineSetting -Module Spawn -Name trustedRoots -Default @($script:AssistantRoot, 'D:\Skunkworks'))
 $script:AutoSpawnPhases = @('brainstorm', 'plan', 'implement')
 $script:HighEffortPhases = @('brainstorm', 'plan')
 
@@ -81,7 +83,7 @@ function Get-AgentKickoff {
         $files = $Path
         if ($listAll) {
             $files = @('spawns', 'handoffs') |
-                ForEach-Object { Join-Path $script:RockyRoot "state\$_" } |
+                ForEach-Object { Join-Path $script:AssistantRoot "state\$_" } |
                 Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
                 ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter *.md -File } |
                 ForEach-Object FullName
@@ -118,7 +120,7 @@ function Get-AgentKickoff {
             }
 
             $phase = $null
-            $workDir = $script:RockyRoot
+            $workDir = $script:AssistantRoot
             $window = 'agent-relay'
             if ($kind -eq 'Handoff') {
                 $index = $slug.LastIndexOf('--')
