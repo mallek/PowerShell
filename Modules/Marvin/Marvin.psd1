@@ -1,20 +1,39 @@
 @{
     RootModule = 'Marvin.psm1'
-    ModuleVersion = '1.2.0'
+    ModuleVersion = '1.5.0'
+    RequiredModules = @(@{ModuleName='Spawn'; ModuleVersion='1.6.0'})
     GUID = 'b4e2f8a1-3c7d-4a9e-8f1b-6d5c2e9a7b4f'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
     Copyright = '(c) 2026 Travis Haley. All rights reserved.'
     Description = 'MARVIN - Manages Appointments, Reads Various Important Notifications. AI Chief of Staff powered by Claude Code.'
     PowerShellVersion = '7.0'
-    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-MarvinSession')
+    FunctionsToExport = @('marvin', 'mcode', 'Show-MarvinBanner', 'Start-Dispatcher', 'Start-MarvinSession', 'Stop-MarvinSession')
     CmdletsToExport = @()
     VariablesToExport = @()
-    AliasesToExport = @('mstart')
+    AliasesToExport = @('mstart', 'mdispatch', 'mstop')
     PrivateData = @{
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Assistant', 'MARVIN')
             ReleaseNotes = @'
+Version 1.5.0
+- Start-Dispatcher opens the dispatcher as the right-hand 40% pane of window 0 (Spawn's -Pane -PaneTarget marvin), titled 'dispatch'; split-window -d keeps focus on MARVIN's pane. -Window opts back into the separate 'dispatch' window.
+- Start-MarvinSession -Psmux titles window 0's own pane 'marvin' and, after Start-Dispatcher, sets pane-border-status top and pane-border-format ' #{pane_title} ' on window 0 so the borders label both panes. Window 0 prints 'dispatch pane started'.
+- Stop-MarvinSession (alias mstop): psmux -L marvin kill-session -t marvin, never kill-server. Without -Force it refuses while any pane runs node/claude outside the panes titled 'marvin'/'dispatch' and the window named 'dispatch', listing the offending panes. -DryRun returns the command.
+- Requires Spawn 1.6.0 (pane mode, Get-AgentPane).
+
+Version 1.4.1
+- Start-Dispatcher launches with the draft-only profile dispatch\settings-draft.json (no Jira comment or edit) instead of settings.json; the dispatcher reads untrusted Slack text and never writes to Jira. Spawns keep their per-kind profiles. Window 0 prints 'dispatch window started' on success and, on failure, appends a "dispatcher launch failed" line to state\dispatcher\log.md. Start-MarvinSession -Psmux -NoDispatch writes state\dispatcher\NODISPATCH (a default -Psmux launch removes it) so /dispatch list does not nag about a deliberate opt-out.
+
+Version 1.4.0
+- Start-Dispatcher (alias mdispatch): opens the dispatch watcher as a window named 'dispatch' in the marvin psmux session, via Spawn's Start-AgentSession with -Backend psmux, -SkipPermissions and -Settings dispatch\settings.json, seeded from dispatch\kickoff.md. Defaults to sonnet at medium effort.
+- Start-MarvinSession -Psmux now starts the dispatcher before launching MARVIN in window 0 (a failure only warns). Because new-session -A ignores the command on re-attach, it starts only when the session is created. Skip it with the new -NoDispatch switch. The plain (non-psmux) path is unchanged.
+- Requires the Spawn module (1.5.0, for -Settings).
+
+Version 1.3.0
+- Start-MarvinSession -Psmux: runs MARVIN as window 0 of the psmux session 'marvin' in namespace 'marvin', inside the agent-relay tab. Spawn 1.4.0 detects that session and opens spawned work as sibling psmux windows, where agent teams get split panes and everything survives the terminal closing. new-session -A re-attaches when the session already exists. Opt-in; plain mstart is unchanged.
+- The psmux path loads the profile in quick mode (PWSH_PROFILE_QUICK=1, no banner) in MARVIN's pane, and the hosting tab runs pwsh with no profile at all.
+
 Version 1.2.0
 - Start-MarvinSession now names the session for Remote Control (--remote-control, default 'MARVIN'), passed through `marvin`'s existing @args forwarding so that function needed no changes. Spawn names every session it launches, so without this the MARVIN session was the one tab in the group that was not findable or steerable from the app. Override with -Name, or opt out with -NoRemoteControl to match Spawn's switch of the same name. The name is sanitized the same way Spawn sanitizes its own.
 

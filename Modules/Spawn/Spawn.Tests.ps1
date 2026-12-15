@@ -1,11 +1,32 @@
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module (Join-Path $here 'Spawn.psd1') -Force
 
+BeforeAll {
+    # Pester can only mock a command that exists; psmux is not installed everywhere.
+    $script:stubbedPsmux = -not (Get-Command psmux -ErrorAction SilentlyContinue)
+    if ($script:stubbedPsmux) {
+        function global:psmux { throw 'psmux stub: mock this in the test' }
+    }
+}
+AfterAll {
+    if ($script:stubbedPsmux) {
+        Remove-Item function:global:psmux -ErrorAction SilentlyContinue
+    }
+}
+
 Describe 'Start-AgentSession' {
+    BeforeAll {
+        $script:savedTmux = $env:TMUX
+        $env:TMUX = $null
+    }
+    AfterAll {
+        $env:TMUX = $script:savedTmux
+    }
     BeforeEach {
         $script:hf = Join-Path $TestDrive 'topic--plan.md'
         Set-Content -LiteralPath $script:hf -Value '# handoff'
         $script:wd = $TestDrive
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
     }
 
     It 'builds a wt.exe command with the named window, model, and fixed prompt' {
@@ -103,6 +124,311 @@ Describe 'Start-AgentSession' {
     It 'throws when the work dir is missing' {
         { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir (Join-Path $TestDrive 'nodir') -DryRun } | Should -Throw
     }
+
+    It 'starts pwsh without its profile and dot-sources it in quick mode' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out | Should -Match 'pwsh\.exe -NoExit -NoProfile -Command'
+        $out | Should -Match ([regex]::Escape("`$env:PWSH_PROFILE_QUICK='1'; if (Test-Path -LiteralPath `$PROFILE) { . `$PROFILE }"))
+    }
+
+    It 'loads the profile before launching claude' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out.IndexOf('. $PROFILE') | Should -BeLessThan $out.IndexOf('claude --model')
+    }
+
+    It 'uses the wt backend when not running inside psmux' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out | Should -Match '^wt\.exe '
+    }
+
+    It 'does not pass teammate mode on the wt backend without a team' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend wt -DryRun
+        $out | Should -Not -Match '--teammate-mode'
+        $out | Should -Match ([regex]::Escape("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS='0'"))
+    }
+
+    It 'runs a wt team in-process' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend wt -Team -DryRun
+        $out | Should -Match '--teammate-mode in-process'
+        $out | Should -Match ([regex]::Escape("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS='1'"))
+    }
+
+    It 'appends --settings when -Settings is passed' {
+        $sf = Join-Path $TestDrive 'deny.json'; Set-Content $sf '{}'
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Settings $sf -DryRun
+        $out | Should -Match ([regex]::Escape("--settings '$sf'"))
+    }
+
+    It 'omits --settings by default' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out | Should -Not -Match '--settings'
+    }
+
+    It 'throws when the settings file does not exist' {
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Settings (Join-Path $TestDrive 'nope.json') -DryRun } | Should -Throw '*Settings file not found*'
+    }
+}
+
+Describe 'Start-AgentSession psmux backend' {
+    BeforeAll {
+        $script:savedTmux = $env:TMUX
+    }
+    AfterAll {
+        $env:TMUX = $script:savedTmux
+    }
+    BeforeEach {
+        $script:hf = Join-Path $TestDrive 'topic--plan.md'
+        Set-Content -LiteralPath $script:hf -Value '# handoff'
+        $script:wd = $TestDrive
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
+        $env:TMUX = $null
+    }
+
+    It 'builds a namespaced new-window command in the marvin session' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -DryRun
+        $out | Should -Match '^psmux -L marvin new-window -d -t marvin: -n topic--plan -c '
+        $out | Should -Match ' -- pwsh\.exe -NoExit -NoProfile -Command '
+    }
+
+    It 'passes tmux teammate mode for a team, since the psmux claude wrapper is skipped' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Team -DryRun
+        $out | Should -Match 'claude --model sonnet --teammate-mode tmux'
+        $out | Should -Match ([regex]::Escape("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS='1'"))
+    }
+
+    It 'turns agent teams off without -Team, so subagents stay invisible' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -DryRun
+        $out | Should -Match ([regex]::Escape("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS='0'"))
+        $out | Should -Not -Match '--teammate-mode'
+    }
+
+    It 'sets agent teams before claude starts' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Team -DryRun
+        $out.IndexOf('CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS') | Should -BeLessThan $out.IndexOf('claude --model')
+    }
+
+    It 'clears the child-session marker on the psmux backend too' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -DryRun
+        $out | Should -Match ([regex]::Escape('$env:CLAUDE_CODE_CHILD_SESSION=$null'))
+    }
+
+    It 'sanitizes the window name' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Title "it's a plan" -DryRun
+        $out | Should -Match ' -n it-s-a-plan '
+    }
+
+    It 'honors a custom namespace and session' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Namespace work -Session hub -DryRun
+        $out | Should -Match '^psmux -L work new-window -d -t hub: '
+    }
+
+    It 'auto selects psmux inside psmux when the marvin session exists' {
+        $env:TMUX = '/tmp/psmux-1/marvin,1,0'
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out | Should -Match '^psmux -L marvin new-window'
+    }
+
+    It 'auto falls back to wt inside psmux when the marvin session is missing' {
+        $env:TMUX = '/tmp/psmux-1/default,1,0'
+        Mock -ModuleName Spawn Test-PsmuxSession { $false }
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -DryRun
+        $out | Should -Match '^wt\.exe '
+    }
+
+    It 'refuses to launch when the psmux session is missing' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $false }
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux } | Should -Throw '*mstart -Psmux*'
+    }
+
+    It 'refuses to launch over an existing window of the same name' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn Get-PsmuxWindowList { @([pscustomobject]@{ Name = 'topic--plan' }) }
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux } | Should -Throw '*already exists*'
+    }
+
+    It 'leaves the default new-window output unchanged without -Pane' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -DryRun
+        $out | Should -Match '^psmux -L marvin new-window -d -t marvin: -n topic--plan -c '
+        $out | Should -Not -Match 'split-window'
+        $out | Should -Not -Match 'select-pane'
+    }
+}
+
+Describe 'Start-AgentSession pane mode' {
+    BeforeAll {
+        $script:savedTmux = $env:TMUX
+    }
+    AfterAll {
+        $env:TMUX = $script:savedTmux
+    }
+    BeforeEach {
+        $script:hf = Join-Path $TestDrive 'topic--plan.md'
+        Set-Content -LiteralPath $script:hf -Value '# handoff'
+        $script:wd = $TestDrive
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
+        $env:TMUX = $null
+    }
+
+    It 'splits window marvin horizontally at 40% without taking focus, then titles the pane' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane -Title dispatch -DryRun
+        $out | Should -Match '^psmux -L marvin split-window -h -d -l 40% '
+        $out | Should -Match ' -t marvin:marvin -c '
+        $out | Should -Match ' -- pwsh\.exe -NoExit -NoProfile -Command '
+        $out | Should -Match '; psmux -L marvin select-pane -t \S+ -T dispatch$'
+        $out | Should -Not -Match 'new-window'
+    }
+
+    It 'honors -PaneTarget' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane -PaneTarget work -DryRun
+        $out | Should -Match ' -t marvin:work -c '
+    }
+
+    It 'throws with -Backend wt' {
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend wt -Pane -DryRun } | Should -Throw '-Pane requires -Backend psmux'
+    }
+
+    It 'throws when auto resolves to wt' {
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Pane -DryRun } | Should -Throw '-Pane requires -Backend psmux'
+    }
+
+    It 'refuses when the target window already has a pane with the same title' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn Get-PsmuxPaneList { @([pscustomobject]@{ Id = '%1'; Title = 'marvin'; Active = $true }, [pscustomobject]@{ Id = '%2'; Title = 'dispatch'; Active = $false }) }
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane -Title dispatch } | Should -Throw '*already exists*'
+    }
+
+    It 'refuses when the psmux session is missing' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $false }
+        { Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend psmux -Pane } | Should -Throw '*mstart -Psmux*'
+    }
+}
+
+Describe 'Close-AgentWindow' {
+    It 'kills exactly one named window' {
+        $out = Close-AgentWindow -Name inventory -DryRun
+        $out | Should -Be 'psmux -L marvin kill-window -t marvin:inventory'
+    }
+
+    It 'refuses to close MARVIN itself' {
+        { Close-AgentWindow -Name marvin -DryRun } | Should -Throw '*MARVIN*'
+    }
+
+    It 'throws when the window does not exist' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn Get-PsmuxWindowList { @() }
+        { Close-AgentWindow -Name ghost } | Should -Throw '*No window*'
+    }
+}
+
+Describe 'Get-AgentPane' {
+    It 'returns nothing when the session does not exist' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $false }
+        Get-AgentPane | Should -BeNullOrEmpty
+    }
+
+    It 'lists the panes of window marvin by default' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn Get-PsmuxPaneList { @([pscustomobject]@{ Id = '%1'; Title = $Window }) }
+        (Get-AgentPane).Title | Should -Be 'marvin'
+        (Get-AgentPane -Window other).Title | Should -Be 'other'
+    }
+
+    It 'parses list-panes output into Id, Title, Command, Active' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn psmux { $global:LASTEXITCODE = 0; '%1|marvin|node|1'; '%3|dispatch|pwsh|0' }
+        $panes = @(Get-AgentPane)
+        $panes.Count | Should -Be 2
+        $panes[0].Id | Should -Be '%1'
+        $panes[0].Title | Should -Be 'marvin'
+        $panes[0].Command | Should -Be 'node'
+        $panes[0].Active | Should -BeTrue
+        $panes[1].Active | Should -BeFalse
+    }
+}
+
+Describe 'Get-AgentWindow' {
+    It 'returns nothing when the session does not exist' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $false }
+        Get-AgentWindow | Should -BeNullOrEmpty
+    }
+
+    It 'filters by name' {
+        Mock -ModuleName Spawn Test-PsmuxSession { $true }
+        Mock -ModuleName Spawn Get-PsmuxWindowList { @([pscustomobject]@{ Name = 'a' }, [pscustomobject]@{ Name = 'b' }) }
+        (Get-AgentWindow -Name b).Name | Should -Be 'b'
+    }
+}
+
+Describe 'Start-AgentSession workspace trust' {
+    It 'refuses to launch into a directory Claude Code has not trusted' {
+        $hf = Join-Path $TestDrive 'topic--plan.md'
+        Set-Content -LiteralPath $hf -Value '# handoff'
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $false }
+        { Start-AgentSession -HandoffFile $hf -Model sonnet -WorkDir $TestDrive -DryRun } | Should -Throw '*not trusted*'
+    }
+}
+
+Describe 'Test-AgentWorkDirTrust' {
+    BeforeEach {
+        $script:cfg = Join-Path $TestDrive 'claude.json'
+        $script:repo = Join-Path $TestDrive 'source\Repo'
+        New-Item -ItemType Directory -Force -Path $script:repo | Out-Null
+        $script:key = { param($p) [System.IO.Path]::GetFullPath($p).TrimEnd('\').Replace('\', '/') }
+    }
+
+    It 'is true for a directory with the trust flag' {
+        $k = & $script:key $script:repo
+        @{ projects = @{ $k = @{ hasTrustDialogAccepted = $true } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:cfg
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath $script:cfg | Should -BeTrue
+    }
+
+    It 'is true when a parent is trusted, ignoring case' {
+        $k = (& $script:key (Join-Path $TestDrive 'source')).ToUpperInvariant()
+        @{ projects = @{ $k = @{ hasTrustDialogAccepted = $true } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:cfg
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath $script:cfg | Should -BeTrue
+    }
+
+    It 'is false when the entry exists without the flag' {
+        $k = & $script:key $script:repo
+        @{ projects = @{ $k = @{ allowedTools = @() } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:cfg
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath $script:cfg | Should -BeFalse
+    }
+
+    It 'is false when the config file is missing' {
+        Test-AgentWorkDirTrust -WorkDir $script:repo -ConfigPath (Join-Path $TestDrive 'nope.json') | Should -BeFalse
+    }
+}
+
+Describe 'Get-AgentPaneText' {
+    It 'returns nothing when the window does not exist' {
+        Mock -ModuleName Spawn Get-AgentWindow { }
+        Get-AgentPaneText -Name ghost | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Select-PaneContent' {
+    It 'drops the Claude Code footer and keeps real output' {
+        InModuleScope Spawn {
+            $pane = @(
+                'Review written to inbox.',
+                '',
+                ('─' * 40),
+                '❯ ',
+                ('─' * 40),
+                '  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+            )
+            Select-PaneContent -Text $pane -Lines 2 | Should -Be @('Review written to inbox.')
+        }
+    }
+
+    It 'keeps a trust prompt, which is what a stall looks like' {
+        InModuleScope Spawn {
+            $pane = @(' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel')
+            (Select-PaneContent -Text $pane -Lines 3) -join "`n" | Should -Match 'Yes, I trust this folder'
+        }
+    }
 }
 
 Describe 'Get-AgentKickoff and header-driven launches' {
@@ -139,6 +465,11 @@ Describe 'Get-AgentKickoff and header-driven launches' {
             $script:RockyRoot = $Root
             $script:TrustedRoots = $Trusted
         }
+    }
+
+    BeforeEach {
+        # These folders are temporary; Claude's own trust check has its own tests.
+        Mock -ModuleName Spawn Test-AgentWorkDirTrust { $true }
     }
 
     It 'treats a spawn with no Mode as attended, from rocky, on opus' {
@@ -231,5 +562,20 @@ Describe 'Get-AgentKickoff and header-driven launches' {
         $out | Should -Match 'wt\.exe -w w new-tab'
         $out | Should -Match 'claude --model opus --effort low'
         $out | Should -Not -Match '--dangerously-skip-permissions'
+    }
+
+    It 'uses the header and the psmux backend together' {
+        $f = New-Kickoff $script:spawns 'both' @('# x', '- **Target model:** opus', '- **Effort:** high')
+        $out = Start-AgentSession $f -Backend psmux -DryRun
+        $out | Should -Match 'new-window'
+        $out | Should -Match 'claude --model opus --effort high'
+    }
+}
+
+Describe 'Spawn module surface' {
+    It 'exports both sides' {
+        (Get-Command -Module Spawn -CommandType Function).Name | Sort-Object | Should -Be @(
+            'Close-AgentWindow', 'Get-AgentKickoff', 'Get-AgentPane', 'Get-AgentPaneText',
+            'Get-AgentWindow', 'Start-AgentSession', 'Test-AgentWorkDirTrust')
     }
 }
