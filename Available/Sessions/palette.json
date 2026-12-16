@@ -1,5 +1,5 @@
 {
   "commands": [
-    { "id": "sessions.list", "title": "Sessions", "subtitle": "Claude sessions, the ones waiting for you first", "icon": "E8F2", "list": "Get-ClaudeSessionPalette" }
+    { "id": "sessions.list", "title": "Claude: Sessions", "subtitle": "Claude sessions, the ones waiting for you first", "icon": "E8F2", "list": "Get-ClaudeSessionPalette" }
   ]
 }

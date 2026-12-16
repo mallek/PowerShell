@@ -151,7 +151,7 @@ function Get-ClaudeSessionPalette {
     .SYNOPSIS
         The open Claude Code sessions as a Command Palette list (JSON).
     .DESCRIPTION
-        The list command behind Sessions. README, "Command Palette commands", has the
+        The list command behind Claude: Sessions. README, "Command Palette commands", has the
         shape. Enter on an item runs Show-ClaudeSession.
     #>
     [CmdletBinding()]

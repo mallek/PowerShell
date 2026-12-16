@@ -15,7 +15,7 @@
         PSData = @{
             ReleaseNotes = @'
 Version 1.0.0
-- Sessions in the Command Palette: Needs you, Your turn, Working, Parked. Enter goes to the session's Terminal tab or psmux window, or attaches to a background session.
+- Claude: Sessions in the Command Palette: Needs you, Your turn, Working, Parked. Enter goes to the session's Terminal tab or psmux window, or attaches to a background session.
 '@
         }
     }
