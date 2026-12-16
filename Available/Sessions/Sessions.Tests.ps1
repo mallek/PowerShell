@@ -95,6 +95,24 @@ Describe 'Sessions' {
             $script:json = '[]'
             @(Get-ClaudeSession).Count | Should -Be 0
         }
+        It 'throws when the answer is none but a session is running' {
+            $script:json = '[]'
+            Set-StateFile $PID @{ sessionId = 'aaaa' }
+            Mock -ModuleName Sessions Get-Process { [pscustomobject]@{ Name = 'claude' } }
+            { Get-ClaudeSession } | Should -Throw '*claude agents*'
+        }
+        It 'ignores a leftover file of a session that is gone' {
+            $script:json = '[]'
+            Set-StateFile 999999 @{ sessionId = 'aaaa' }
+            @(Get-ClaudeSession).Count | Should -Be 0
+        }
+        It 'throws when the answer is none and the state folder cannot be read' {
+            $script:json = '[]'
+            $folder = Join-Path $env:CLAUDE_CONFIG_DIR 'sessions'
+            Remove-Item $folder
+            Set-Content $folder 'a file, not a folder'
+            { Get-ClaudeSession } | Should -Throw '*claude agents*'
+        }
         It 'names a session without a name after its folder' {
             Set-Sessions (New-Session @{ name = $null })
             (Get-ClaudeSession).Name | Should -Be 'app'
@@ -102,6 +120,7 @@ Describe 'Sessions' {
         It 'throws, and never returns an empty list, when the answer is <Case>' -ForEach @(
             @{ Case = 'empty'; Text = '' }
             @{ Case = 'not JSON'; Text = 'error: unknown option' }
+            @{ Case = 'cut off'; Text = '[{"sessionId":"a","status":"idle"},' }
             @{ Case = 'an object'; Text = '{"sessions":[]}' }
             @{ Case = 'sessions without the fields we read'; Text = '[{"title":"x"}]' }
         ) {
@@ -143,6 +162,23 @@ Describe 'Sessions' {
         It 'fails when the sessions cannot be read' {
             $script:json = ''
             { Get-ClaudeSessionPalette } | Should -Throw
+        }
+    }
+
+    Describe 'Invoke-ClaudeAgents' {
+        It 'reads names as UTF-8 whatever the console is set to, and puts it back' {
+            $before = [Console]::OutputEncoding
+            try {
+                [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+                InModuleScope Sessions {
+                    Mock claude { $script:seen = [Console]::OutputEncoding.CodePage; $global:LASTEXITCODE = 0; '[]' }
+                    (Get-Command Invoke-ClaudeAgents -CommandType Function).ScriptBlock.Invoke() | Out-Null
+                    $script:seen
+                } | Should -Be 65001
+                [Console]::OutputEncoding.CodePage | Should -Be 437
+            } finally {
+                [Console]::OutputEncoding = $before
+            }
         }
     }
 
@@ -196,6 +232,26 @@ Describe 'Sessions' {
             $script:tabs = @([pscustomobject]@{ Title = "$([char]0x2733) Claude Code" })
             { Show-ClaudeSession -Id 'aaaa' } | Should -Throw '*no tab*'
         }
+        It 'does not guess when another session has the same name but only one tab does' {
+            Set-Sessions (New-Session), (New-Session @{ pid = 11; sessionId = 'bbbb' })
+            $script:tabs = @([pscustomobject]@{ Title = 'One' })
+            { Show-ClaudeSession -Id 'aaaa' } | Should -Throw '*2 sessions*'
+            Should -Invoke -ModuleName Sessions Select-TerminalTab -Times 0
+        }
+        It 'does not guess between two sessions too new to have a name' {
+            Set-Sessions (New-Session @{ name = 'app-c8' }), (New-Session @{ pid = 11; sessionId = 'bbbb'; name = 'app-d9' })
+            Set-StateFile 10 @{ sessionId = 'aaaa'; nameSource = 'derived' }
+            Set-StateFile 11 @{ sessionId = 'bbbb'; nameSource = 'derived' }
+            $script:tabs = @([pscustomobject]@{ Title = "$([char]0x2733) Claude Code" })
+            { Show-ClaudeSession -Id 'aaaa' } | Should -Throw '*2 sessions*'
+            Should -Invoke -ModuleName Sessions Select-TerminalTab -Times 0
+        }
+        It 'is not held up by a background session with the same name' {
+            Set-Sessions (New-Session), (New-Session @{ pid = $null; kind = 'background'; id = 'x'; sessionId = 'bbbb' })
+            $script:tabs = @([pscustomobject]@{ Title = 'One' })
+            Show-ClaudeSession -Id 'aaaa'
+            Should -Invoke -ModuleName Sessions Select-TerminalTab -Times 1 -Exactly
+        }
         It 'says so when Windows would not bring the window forward' {
             Mock -ModuleName Sessions Select-TerminalTab { $false }
             Set-Sessions (New-Session)
@@ -207,12 +263,13 @@ Describe 'Sessions' {
             { Show-ClaudeSession -Id 'gone' } | Should -Throw '*closed*'
         }
         It 'opens a background session in a new tab attached to it' {
-            Set-Sessions (New-Session @{ pid = $null; kind = 'background'; id = '3bc5b1c5'; name = 'a; b'; status = $null; state = 'blocked' })
+            Set-Sessions (New-Session @{ pid = $null; kind = 'background'; id = '3bc5b1c5'; name = 'a; b'; status = $null; state = 'blocked'; cwd = "C:\it's; b" })
             Show-ClaudeSession -Id 'aaaa'
             $line = $script:launched -join '|'
-            $line | Should -Match ([regex]::Escape('--title|a, b|--suppressApplicationTitle|-d|C:\code\app|--|pwsh.exe'))
+            $line | Should -Match ([regex]::Escape('--title|a, b|--suppressApplicationTitle|--|pwsh.exe'))
+            $line | Should -Not -Match ';'
             $encoded = $script:launched[-1]
-            [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded)) | Should -Match "claude attach '3bc5b1c5'"
+            [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded)) | Should -Be "Set-Location -LiteralPath 'C:\it''s; b'; claude attach '3bc5b1c5'"
         }
         It 'says so when a background session has no id to attach to' {
             Set-Sessions (New-Session @{ pid = $null; kind = 'background'; status = $null; state = 'blocked' })
@@ -221,7 +278,7 @@ Describe 'Sessions' {
         }
         It 'switches psmux to the window named like the session' {
             $script:inPsmux = $true
-            $script:windows = @([pscustomobject]@{ Window = 'marvin'; Name = 'marvin' }, [pscustomobject]@{ Window = 'fix-the-import'; Name = 'fix-the-import' })
+            $script:windows = @([pscustomobject]@{ Index = 0; Window = 'marvin'; Name = 'marvin' }, [pscustomobject]@{ Index = 1; Window = 'fix-the-import'; Name = 'fix-the-import' })
             Set-Sessions (New-Session @{ name = 'fix the import' })
             Show-ClaudeSession -Id 'aaaa'
             Should -Invoke -ModuleName Sessions Show-PsmuxWindow -Times 1 -Exactly -ParameterFilter { $Name -eq 'fix-the-import' }
@@ -229,14 +286,31 @@ Describe 'Sessions' {
         }
         It 'finds a psmux session by its pane title' {
             $script:inPsmux = $true
-            $script:windows = @([pscustomobject]@{ Window = 'marvin'; Name = 'marvin' }, [pscustomobject]@{ Window = 'marvin'; Name = 'dispatch' })
+            $script:windows = @([pscustomobject]@{ Index = 0; Window = 'marvin'; Name = 'marvin' }, [pscustomobject]@{ Index = 0; Window = 'marvin'; Name = 'dispatch' })
             Set-Sessions (New-Session @{ name = 'dispatch' })
             Show-ClaudeSession -Id 'aaaa'
             Should -Invoke -ModuleName Sessions Show-PsmuxWindow -Times 1 -Exactly -ParameterFilter { $Name -eq 'marvin' }
         }
+        It 'ignores the status symbol in a pane title' {
+            $script:inPsmux = $true
+            $script:windows = @([pscustomobject]@{ Index = 2; Window = 'work'; Name = 'work' }, [pscustomobject]@{ Index = 2; Window = 'work'; Name = "$([char]0x2733) One" })
+            Set-Sessions (New-Session)
+            Show-ClaudeSession -Id 'aaaa'
+            Should -Invoke -ModuleName Sessions Show-PsmuxWindow -Times 1 -Exactly -ParameterFilter { $Name -eq 'work' }
+        }
+        It 'does not guess between two psmux windows with the same name' {
+            $script:inPsmux = $true
+            $script:windows = @(
+                [pscustomobject]@{ Index = 1; Window = 'pwsh'; Name = 'pwsh' }, [pscustomobject]@{ Index = 1; Window = 'pwsh'; Name = 'other' }
+                [pscustomobject]@{ Index = 2; Window = 'pwsh'; Name = 'pwsh' }, [pscustomobject]@{ Index = 2; Window = 'pwsh'; Name = 'One' }
+            )
+            Set-Sessions (New-Session)
+            { Show-ClaudeSession -Id 'aaaa' } | Should -Throw '*psmux*'
+            Should -Invoke -ModuleName Sessions Show-PsmuxWindow -Times 0
+        }
         It 'says so when a psmux session matches no window' {
             $script:inPsmux = $true
-            $script:windows = @([pscustomobject]@{ Window = 'marvin'; Name = 'marvin' })
+            $script:windows = @([pscustomobject]@{ Index = 0; Window = 'marvin'; Name = 'marvin' })
             Set-Sessions (New-Session)
             { Show-ClaudeSession -Id 'aaaa' } | Should -Throw '*psmux*'
             Should -Invoke -ModuleName Sessions Show-PsmuxWindow -Times 0

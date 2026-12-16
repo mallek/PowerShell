@@ -12,7 +12,14 @@ function Get-ClaudeStateFolder {
 }
 
 function Invoke-ClaudeAgents {
-    $text = & claude agents --json 2>&1
+    # claude writes UTF-8. A plain console would garble any name with an accent in it.
+    $before = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+        $text = & claude agents --json 2>&1
+    } finally {
+        [Console]::OutputEncoding = $before
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "claude agents --json failed: $($text -join ' ')"
     }
@@ -39,6 +46,29 @@ function Get-ClaudeStateFile {
     }
 }
 
+function Test-NothingRunning {
+    # claude answers "no sessions" when it cannot read its own folder, so check that.
+    $folder = Get-ClaudeStateFolder
+    if (-not (Test-Path -LiteralPath $folder)) {
+        return $true
+    }
+    try {
+        $files = @(Get-ChildItem -LiteralPath $folder -Filter '*.json' -ErrorAction Stop)
+    } catch {
+        return $false
+    }
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
+        return $false
+    }
+    foreach ($file in $files) {
+        $process = if ($file.BaseName -match '^\d{1,9}$') { Get-Process -Id $file.BaseName -ErrorAction SilentlyContinue }
+        if ($process.Name -in 'claude', 'node') {
+            return $false
+        }
+    }
+    return $true
+}
+
 function Get-ClaudeSession {
     <#
     .SYNOPSIS
@@ -62,13 +92,17 @@ function Get-ClaudeSession {
 
     $text = "$(Invoke-ClaudeAgents)".Trim()
     $problem = 'claude agents --json gave an answer this module cannot read. Claude Code may have changed it.'
-    if (-not $text.StartsWith('[')) {
+    # Checked by hand: ConvertFrom-Json accepts a list that was cut off.
+    if (-not ($text.StartsWith('[') -and $text.EndsWith(']'))) {
         throw $problem
     }
     try {
         $sessions = @($text | ConvertFrom-Json -ErrorAction Stop)
     } catch {
         throw $problem
+    }
+    if ($sessions.Count -eq 0 -and -not (Test-NothingRunning)) {
+        throw 'claude agents --json says no session is open, but one is running or its state folder cannot be read.'
     }
 
     $now = [DateTimeOffset]::UtcNow
@@ -271,11 +305,19 @@ function Get-PsmuxWindowName {
     # Every name a session can be known by in MARVIN's psmux session: the window's, and
     # the title of each of its panes.
     foreach ($window in @(Get-AgentWindow)) {
-        [pscustomobject]@{ Window = $window.Name; Name = $window.Name }
-        foreach ($pane in @(Get-AgentPane -Window $window.Name)) {
-            [pscustomobject]@{ Window = $window.Name; Name = $pane.Title }
+        [pscustomobject]@{ Index = $window.Index; Window = $window.Name; Name = $window.Name }
+        # By index: two windows opened by hand can share a name.
+        foreach ($pane in @(Get-AgentPane -Window $window.Index)) {
+            [pscustomobject]@{ Index = $window.Index; Window = $window.Name; Name = $pane.Title }
         }
     }
+}
+
+function Test-TitleMatch {
+    # Claude Code puts a status symbol and a space before the name.
+    param([string]$Title, [string[]]$Name)
+
+    return $Title -in $Name -or ($Title -match '^[^\p{L}\p{N}\s]{1,2}\s+(.+)$' -and $Matches[1] -in $Name)
 }
 
 function Show-PsmuxWindow {
@@ -305,7 +347,8 @@ function Show-ClaudeSession {
     param([Parameter(Mandatory, Position = 0)][string]$Id)
 
     # Read again: Claude Code renames sessions as they go, and tabs follow.
-    $session = Get-ClaudeSession | Where-Object SessionId -eq $Id | Select-Object -First 1
+    $sessions = @(Get-ClaudeSession)
+    $session = $sessions | Where-Object SessionId -eq $Id | Select-Object -First 1
     if (-not $session) {
         throw 'That session has closed.'
     }
@@ -315,11 +358,12 @@ function Show-ClaudeSession {
         if (-not $session.AttachId) {
             throw "Claude Code gave no id to attach to for the background session '$name'."
         }
-        $command = "claude attach $(ConvertTo-QuotedLiteral $session.AttachId)"
+        # The folder goes in the encoded command and not to wt, which reads ; as the start
+        # of another command.
+        $command = "Set-Location -LiteralPath $(ConvertTo-QuotedLiteral $session.WorkDir); claude attach $(ConvertTo-QuotedLiteral $session.AttachId)"
         $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
-        # wt reads ; as the start of another command.
         $wtArgs = @('-w', '0', 'new-tab', '--title', ($name -replace ';', ','), '--suppressApplicationTitle',
-            '-d', $session.WorkDir, '--', 'pwsh.exe', '-NoExit', '-NoProfile', '-EncodedCommand', $encoded)
+            '--', 'pwsh.exe', '-NoExit', '-NoProfile', '-EncodedCommand', $encoded)
         & wt.exe @wtArgs
         return
     }
@@ -327,12 +371,16 @@ function Show-ClaudeSession {
     if (Test-InPsmux -ProcessId $session.ProcessId) {
         # Spawn gives windows and panes the session's name with these characters replaced.
         $safeName = $name -replace '[^A-Za-z0-9._-]', '-'
-        $windows = @(Get-PsmuxWindowName | Where-Object { $_.Name -in $name, $safeName } |
-                Select-Object -ExpandProperty Window -Unique)
-        if ($windows.Count -ne 1) {
-            throw "'$name' runs in psmux, but $($windows.Count) of its windows have that name."
+        $all = @(Get-PsmuxWindowName)
+        $found = @($all | Where-Object { Test-TitleMatch $_.Name $name, $safeName } | Sort-Object Index -Unique)
+        if ($found.Count -ne 1) {
+            throw "'$name' runs in psmux, but $($found.Count) of its windows have that name."
         }
-        Show-PsmuxWindow -Name $windows[0]
+        # The Marvin module switches by name, so that name has to be the only one.
+        if (@($all | Where-Object Window -eq $found[0].Window | Sort-Object Index -Unique).Count -gt 1) {
+            throw "'$name' is in psmux window $($found[0].Index), but more than one window is named '$($found[0].Window)'."
+        }
+        Show-PsmuxWindow -Name $found[0].Window
         return
     }
 
@@ -340,10 +388,15 @@ function Show-ClaudeSession {
     if ($session.Unnamed) {
         $titles += 'Claude Code'
     }
-    # Claude Code puts a status symbol and a space before the name.
-    $tabs = @(Get-TerminalTab | Where-Object {
-            $_.Title -in $titles -or ($_.Title -match '^[^\p{L}\p{N}\s]{1,2}\s+(.+)$' -and $Matches[1] -in $titles)
+    # A tab carries no session id. With two sessions and one tab, it could be either's.
+    $same = @($sessions | Where-Object {
+            $_.Kind -ne 'background' -and ($_.Name -eq $name -or ($session.Unnamed -and $_.Unnamed)) -and
+            -not (Test-InPsmux -ProcessId $_.ProcessId)
         })
+    if ($same.Count -gt 1) {
+        throw "$($same.Count) sessions are named '$($titles[-1])', so it is not clear which tab is this one."
+    }
+    $tabs = @(Get-TerminalTab | Where-Object { Test-TitleMatch $_.Title $titles })
     if ($tabs.Count -eq 0) {
         throw "Windows Terminal has no tab named '$name'. It may be in another program, or its tab was renamed."
     }
