@@ -549,6 +549,8 @@ function Start-AgentSession {
     if ($Settings) {
         $claude += " --settings $(ConvertTo-QuotedLiteral $resolvedSettings)"
     }
+    # The session gets the tab's own title, so Sessions can match the two.
+    $claude += " --name $(ConvertTo-QuotedLiteral $Title)"
     if (-not $NoRemoteControl) {
         # The flag's name value is optional and the prompt is positional, so an
         # unnamed --remote-control would swallow the prompt as its name.

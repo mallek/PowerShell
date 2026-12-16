@@ -1,6 +1,6 @@
 @{
     RootModule = 'Spawn.psm1'
-    ModuleVersion = '1.12.0'
+    ModuleVersion = '1.13.0'
     GUID = 'a7f3c9d2-5e81-4b6a-9c4d-2f8e1a3b7d60'
     Author = 'Travis Haley'
     CompanyName = 'Personal'
@@ -15,6 +15,9 @@
         PSData = @{
             Tags = @('AI', 'Claude', 'Productivity', 'Spawn', 'Handoff', 'psmux')
             ReleaseNotes = @'
+Version 1.13.0
+- Sessions are launched with --name set to the title, so a session and its tab have the same name.
+
 Version 1.12.0
 - Windows Terminal tabs keep the name they were opened with. Claude Code used to rename them as it worked.
 

@@ -13,6 +13,7 @@
     "PSColor": { "roles": [], "load": "startup" },
     "PSFzf": { "roles": ["*"], "load": "startup" },
     "Rocky": { "roles": ["desktop"], "load": "ondemand" },
+    "Sessions": { "roles": ["desktop", "work"], "load": "ondemand" },
     "Spawn": { "roles": ["desktop", "work"], "load": "ondemand" },
     "StreamUtils": { "roles": ["*"], "load": "startup" },
     "StringUtils": { "roles": ["*"], "load": "startup" },

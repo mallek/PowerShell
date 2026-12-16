@@ -80,6 +80,16 @@ Describe 'Start-AgentSession' {
         $out | Should -Match "--remote-control topic--plan 'Read "
     }
 
+    It 'names the session after the tab title, so the two can be matched' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Title "it's a plan" -DryRun
+        $out | Should -Match "--name 'it''s a plan' "
+    }
+
+    It 'names the session without remote control too' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -NoRemoteControl -DryRun
+        $out | Should -Match "--name 'topic--plan' 'Read "
+    }
+
     It 'sanitizes the remote-control name so quoting cannot break' {
         $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Title "it's a plan" -DryRun
         $out | Should -Match '--remote-control it-s-a-plan '

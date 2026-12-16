@@ -147,7 +147,7 @@ runs it last.
 ### Tests
 
 ```powershell
-pwsh -NoProfile -Command "Import-Module .\Available\Pester; Invoke-Pester Core, Available\Spawn, Available\OpEnv, Available\DeepClaude, Available\Dispatch, Available\Marvin, Available\NightlyClose, Available\Rocky, Available\AudioMode, Available\Zones"
+pwsh -NoProfile -Command "Import-Module .\Available\Pester; Invoke-Pester Core, Available\Spawn, Available\OpEnv, Available\DeepClaude, Available\Dispatch, Available\Marvin, Available\NightlyClose, Available\Rocky, Available\Sessions, Available\AudioMode, Available\Zones"
 ```
 
 ## Notes
