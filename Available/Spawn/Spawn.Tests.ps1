@@ -123,6 +123,17 @@ Describe 'Start-AgentSession' {
         $out | Should -Match '--title topic--plan'
     }
 
+    It 'locks the tab name, so Claude Code cannot rename the tab' {
+        $out = Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend wt -DryRun
+        $out | Should -Match '--title \S+ --suppressApplicationTitle -- pwsh\.exe'
+    }
+
+    It 'locks the tab name in the real launch too' {
+        Mock -ModuleName Spawn wt.exe { $script:launched = $args }
+        Start-AgentSession -HandoffFile $script:hf -Model sonnet -WorkDir $script:wd -Backend wt -Title 'locked'
+        ($script:launched -join ' ') | Should -Match '--title locked --suppressApplicationTitle -- pwsh\.exe'
+    }
+
     It 'quotes a space-containing WorkDir in the DryRun display' {
         $spaceDir = Join-Path $TestDrive 'work dir'
         New-Item -ItemType Directory -Path $spaceDir | Out-Null

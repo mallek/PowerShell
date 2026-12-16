@@ -649,11 +649,13 @@ function Start-AgentSession {
         return
     }
 
+    # --suppressApplicationTitle keeps the tab's name. Claude Code retitles its tab as it
+    # works, which makes one session hard to find among many.
     $wtArgs = @(
         '-w', $Window,
         'new-tab',
         '-d', $resolvedDir,
-        '--title', $Title,
+        '--title', $Title, '--suppressApplicationTitle',
         '--', 'pwsh.exe', '-NoExit', '-NoProfile', '-EncodedCommand', $encoded
     )
 
@@ -663,7 +665,7 @@ function Start-AgentSession {
         '-w', $Window,
         'new-tab',
         '-d', $resolvedDir,
-        '--title', $Title,
+        '--title', $Title, '--suppressApplicationTitle',
         '--', 'pwsh.exe', '-NoExit', '-NoProfile', '-Command', $claude
     )
 
