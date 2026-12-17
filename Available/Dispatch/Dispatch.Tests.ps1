@@ -4,10 +4,10 @@ Import-Module (Join-Path $here 'Dispatch.psd1') -Force
 Describe 'Dispatch ledger' {
     BeforeEach { $script:root = Join-Path $TestDrive ([guid]::NewGuid()); New-Item -ItemType Directory $script:root | Out-Null }
 
-    It 'reports unseen key as not seen' { Test-DispatchSeen -Key 'VV-1:triage' -Root $script:root | Should -BeFalse }
+    It 'reports unseen key as not seen' { Test-DispatchSeen -Key 'ABC-1:triage' -Root $script:root | Should -BeFalse }
     It 'reports a key as seen after Add-DispatchLedgerEntry' {
-        Add-DispatchLedgerEntry -Key 'VV-1:triage' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
-        Test-DispatchSeen -Key 'VV-1:triage' -Root $script:root | Should -BeTrue
+        Add-DispatchLedgerEntry -Key 'ABC-1:triage' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
+        Test-DispatchSeen -Key 'ABC-1:triage' -Root $script:root | Should -BeTrue
     }
     It 'skips a malformed trailing line with a warning' {
         Add-DispatchLedgerEntry -Key 'a' -Kind jira-triage -Action spawned -Root $script:root | Out-Null
@@ -85,9 +85,9 @@ Describe 'Dispatch slugs, pause, inbox, status' {
     BeforeEach { $script:root = Join-Path $TestDrive ([guid]::NewGuid()); New-Item -ItemType Directory $script:root | Out-Null }
 
     It 'derives deterministic slugs' {
-        New-DispatchSlug -Kind jira-triage -Key 'VV-2207:triage' | Should -Be 'vv-2207-triage'
-        New-DispatchSlug -Kind slack-review -Key 'pr:Atlas-InventoryService#768' | Should -Be 'pr-atlas-inventoryservice-768-review'
-        New-DispatchSlug -Kind slack-new-work -Key 'C02CJAW849K:1761234567.123456' | Should -Be 'new-work-1761234567-123456'
+        New-DispatchSlug -Kind jira-triage -Key 'ABC-2207:triage' | Should -Be 'abc-2207-triage'
+        New-DispatchSlug -Kind slack-review -Key 'pr:Example-Service#123' | Should -Be 'pr-example-service-123-review'
+        New-DispatchSlug -Kind slack-new-work -Key 'C0123456789:1761234567.123456' | Should -Be 'new-work-1761234567-123456'
     }
     It 'detects PAUSE' {
         Test-DispatchPaused -Root $script:root | Should -BeFalse
@@ -97,10 +97,10 @@ Describe 'Dispatch slugs, pause, inbox, status' {
     It 'lists pending inbox items and completes them' {
         $inbox = (Get-DispatchPaths -Root $script:root).Inbox
         New-Item -ItemType Directory $inbox -Force | Out-Null
-        Set-Content (Join-Path $inbox 'x.md') "---`nkind: slack-reply`nslug: x`ntarget: C02CJAW849K/1.2`ncreated: 2026-10-29T10:00:00Z`n---`nhello"
+        Set-Content (Join-Path $inbox 'x.md') "---`nkind: slack-reply`nslug: x`ntarget: C0123456789/1.2`ncreated: 2026-10-29T10:00:00Z`n---`nhello"
         $items = Get-DispatchInbox -Root $script:root
         $items.Count | Should -Be 1
-        $items[0].Target | Should -Be 'C02CJAW849K/1.2'
+        $items[0].Target | Should -Be 'C0123456789/1.2'
         Complete-DispatchInbox -Name 'x.md' -Root $script:root
         (Get-DispatchInbox -Root $script:root).Count | Should -Be 0
         Test-Path (Join-Path (Get-DispatchPaths -Root $script:root).InboxDone 'x.md') | Should -BeTrue

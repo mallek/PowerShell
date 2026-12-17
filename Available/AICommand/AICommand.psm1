@@ -47,9 +47,9 @@ $script:ConfigPath = Join-Path $env:USERPROFILE ".aicommand.config.json"
     Default: $true
 
 .EXAMPLE
-    ?? create git branch for vv-1123 and push it to origin
+    ?? create git branch for abc-1123 and push it to origin
 
-    Generates: git checkout -b vv-1123 && git push -u origin vv-1123
+    Generates: git checkout -b abc-1123 && git push -u origin abc-1123
 
 .EXAMPLE
     ?? find all js files modified in last week
@@ -115,7 +115,7 @@ function Invoke-AICommand {
 
     if ([string]::IsNullOrWhiteSpace($promptText)) {
         Write-Host "Usage: ?? <what you want to do>" -ForegroundColor Yellow
-        Write-Host "Example: ?? create git branch for vv-1123 and push it to origin" -ForegroundColor Cyan
+        Write-Host "Example: ?? create git branch for abc-1123 and push it to origin" -ForegroundColor Cyan
         Write-Host ""
         Write-Host "Options:" -ForegroundColor Green
         Write-Host "  -Execute          Automatically run the generated command" -ForegroundColor Gray

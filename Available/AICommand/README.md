@@ -75,8 +75,8 @@ The `??` alias is your gateway to AI-powered commands:
 
 ```powershell
 # Git operations
-?? create git branch for vv-1123 and push it to origin
-# Generates: git checkout -b vv-1123 && git push -u origin vv-1123
+?? create git branch for abc-1123 and push it to origin
+# Generates: git checkout -b abc-1123 && git push -u origin abc-1123
 
 # File operations
 ?? find all js files modified in last week
